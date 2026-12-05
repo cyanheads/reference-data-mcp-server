@@ -65,7 +65,11 @@ export const refElementsResource = resource('ref://elements/{number}', {
       .describe('Discovery year, or null for ancient elements.'),
     discovery_scientists: z.string().nullable().describe('Discovery scientists, or null.'),
     appearance: z.string().nullable().describe('Physical appearance description, or null.'),
-    phase_at_stp: z.string().describe('Phase at STP: Solid, Liquid, or Gas.'),
+    phase_at_stp: z
+      .string()
+      .describe(
+        'Phase at STP: Solid, Liquid, Gas, or predicted phase (e.g., "Expected to be a Solid", "Expected to be a Gas") for superheavy elements.',
+      ),
     radioactive: z.boolean().describe('True if no stable isotopes.'),
     natural: z.boolean().describe('True if occurs naturally.'),
     dataset_version: z.string().describe('Dataset version identifier.'),

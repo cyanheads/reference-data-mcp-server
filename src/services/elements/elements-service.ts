@@ -17,11 +17,11 @@ export { DATASET_VERSION };
  * An explicit 3-entry map is right-sized — a per-element alias field would be disproportionate
  * for 3 of 118 rows (see issue #34).
  */
-const NAME_ALIASES: Record<string, string> = {
-  aluminium: 'al',
-  caesium: 'cs',
-  sulphur: 's',
-};
+const NAME_ALIASES: ReadonlyMap<string, string> = new Map([
+  ['aluminium', 'al'],
+  ['caesium', 'cs'],
+  ['sulphur', 's'],
+]);
 
 export class ElementsService {
   private readonly byNumber: Map<number, ElementRecord>;
@@ -33,7 +33,7 @@ export class ElementsService {
     this.byNumber = new Map();
     this.bySymbol = new Map();
     this.byName = new Map();
-    this.all = elements as ElementRecord[];
+    this.all = elements;
 
     for (const el of this.all) {
       this.byNumber.set(el.number, el);
@@ -86,8 +86,28 @@ export class ElementsService {
     const lower = query.toLowerCase();
     const exact = this.byName.get(lower);
     if (exact) return exact;
-    const aliasSymbol = NAME_ALIASES[lower];
+    const aliasSymbol = NAME_ALIASES.get(lower);
     return aliasSymbol ? this.bySymbol.get(aliasSymbol) : undefined;
+  }
+
+  /**
+   * Matches category: "halogen(s)" maps to group 17; otherwise prefers exact match across the
+   * normalized value and simple plural stems (length >= 4 to avoid empty stems) before
+   * substring fallback so "transition metal(s)" does not match "post-transition metal".
+   */
+  private filterByCategory(categoryLower: string): ElementRecord[] {
+    if (categoryLower === 'halogen' || categoryLower === 'halogens') {
+      return this.all.filter((el) => el.group === 17);
+    }
+    const exactCandidates = new Set<string>([categoryLower]);
+    if (categoryLower.length >= 4) {
+      if (categoryLower.endsWith('s')) exactCandidates.add(categoryLower.slice(0, -1));
+      if (categoryLower.endsWith('es')) exactCandidates.add(categoryLower.slice(0, -2));
+    }
+    const exact = this.all.filter((el) => exactCandidates.has(el.category.toLowerCase()));
+    return exact.length > 0
+      ? exact
+      : this.all.filter((el) => el.category.toLowerCase().includes(categoryLower));
   }
 
   search(
@@ -102,8 +122,10 @@ export class ElementsService {
   ): { results: ElementSummary[]; total_matches: number } {
     const { category, group, period, atomic_number_range, atomic_mass_range } = opts;
 
+    const categoryLower = category?.trim().toLowerCase();
+
     if (
-      !category &&
+      !categoryLower &&
       group == null &&
       period == null &&
       !atomic_number_range &&
@@ -114,18 +136,7 @@ export class ElementsService {
 
     ctx.log.debug('Element search', opts);
 
-    const categoryLower = category?.toLowerCase();
-
-    // Prefer exact match; fall back to substring if nothing found exactly.
-    // This prevents "transition metal" from inadvertently matching "post-transition metal".
-    const categoryFilter = categoryLower
-      ? (() => {
-          const exact = this.all.filter((el) => el.category.toLowerCase() === categoryLower);
-          return exact.length > 0
-            ? exact
-            : this.all.filter((el) => el.category.toLowerCase().includes(categoryLower));
-        })()
-      : this.all;
+    const categoryFilter = categoryLower ? this.filterByCategory(categoryLower) : this.all;
 
     const matched = categoryFilter.filter((el) => {
       if (group != null && el.group !== group) return false;

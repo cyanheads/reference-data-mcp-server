@@ -43,7 +43,9 @@ export const refElementLookup = tool('ref_element_lookup', {
       ),
     electron_configuration: z
       .string()
-      .describe('Electron configuration using noble gas shorthand (e.g., "[Ar] 3d6 4s2").'),
+      .describe(
+        'Electron configuration using noble gas shorthand (e.g., "[Ar]4s2 3d6"; predicted/calculated noted for Z≥109).',
+      ),
     group: z
       .number()
       .int()
@@ -70,7 +72,7 @@ export const refElementLookup = tool('ref_element_lookup', {
       .number()
       .nullable()
       .describe(
-        'Melting point in kelvin at standard pressure. Null for unstable or synthetic elements.',
+        'Melting point in kelvin (helium melts at 0.95 K under elevated pressure). Null for unstable or synthetic elements.',
       ),
     boiling_point_k: z
       .number()
@@ -95,7 +97,9 @@ export const refElementLookup = tool('ref_element_lookup', {
       ),
     phase_at_stp: z
       .string()
-      .describe('Phase at standard temperature and pressure: Solid, Liquid, or Gas.'),
+      .describe(
+        'Phase at standard temperature and pressure: Solid, Liquid, Gas, or predicted phase (e.g., "Expected to be a Solid", "Expected to be a Gas") for superheavy elements.',
+      ),
     radioactive: z.boolean().describe('True if all isotopes are radioactive (no stable isotopes).'),
     natural: z.boolean().describe('True if the element occurs naturally on Earth.'),
     dataset_version: z.string().describe('Data source version identifier.'),
@@ -123,29 +127,7 @@ export const refElementLookup = tool('ref_element_lookup', {
         `No element matched "${escapeCallerText(input.query)}". Use ref_element_search to browse by category, or check the IUPAC name or symbol spelling.`,
       );
     }
-    return {
-      number: el.number,
-      symbol: el.symbol,
-      name: el.name,
-      atomic_mass: el.atomic_mass,
-      atomic_mass_estimated: el.atomic_mass_estimated,
-      electron_configuration: el.electron_configuration,
-      group: el.group,
-      period: el.period,
-      block: el.block,
-      category: el.category,
-      electronegativity_pauling: el.electronegativity_pauling,
-      density_g_per_cm3: el.density_g_per_cm3,
-      melting_point_k: el.melting_point_k,
-      boiling_point_k: el.boiling_point_k,
-      discovery_year: el.discovery_year,
-      discovery_scientists: el.discovery_scientists,
-      appearance: el.appearance,
-      phase_at_stp: el.phase_at_stp,
-      radioactive: el.radioactive,
-      natural: el.natural,
-      dataset_version: DATASET_VERSION,
-    };
+    return { ...el, dataset_version: DATASET_VERSION };
   },
 
   format: (result) => {

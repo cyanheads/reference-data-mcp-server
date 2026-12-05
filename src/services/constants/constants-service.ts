@@ -77,6 +77,11 @@ export class ConstantsService {
       for (const alias of c.aliases) {
         this.aliasIndex.set(alias.toLowerCase(), i);
       }
+      if (c.codata_id) {
+        const codataLower = c.codata_id.toLowerCase();
+        this.aliasIndex.set(codataLower, i);
+        this.aliasIndex.set(codataLower.replaceAll('-', ' '), i);
+      }
       // Case-sensitive entry for the canonical symbol ONLY — this backs the exact_symbol
       // branch, whose sole job is disambiguating symbols that differ only by case (e.g. "G"
       // gravitational constant vs "g" standard gravity, whose "g" alias resolves through the

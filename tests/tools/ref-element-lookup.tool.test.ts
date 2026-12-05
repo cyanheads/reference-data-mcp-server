@@ -63,15 +63,70 @@ describe('refElementLookup', () => {
     expect(expectText(result.content)).toContain('# C — Carbon (Z=6)');
   });
 
-  it('returns null for sparse fields on synthetic elements', async () => {
-    const ctx = createMockContext({ errors: refElementLookup.errors });
-    // Oganesson (118) — synthetic, very limited data
-    const input = refElementLookup.input.parse({ query: '118', by: 'number' });
-    const result = await refElementLookup.handler(input, ctx);
-    expect(result.number).toBe(118);
-    // Synthetic elements have null for many properties
-    expect(result.radioactive).toBe(true);
-    expect(result.natural).toBe(false);
+  it('returns null for sparse fields on synthetic elements (#73)', async () => {
+    const result = await runToolContract(refElementLookup, { query: '118', by: 'number' });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      number: 118,
+      symbol: 'Og',
+      name: 'Oganesson',
+      atomic_mass: 295.216,
+      electronegativity_pauling: null,
+      density_g_per_cm3: null,
+      melting_point_k: null,
+      boiling_point_k: null,
+      phase_at_stp: 'Expected to be a Gas',
+      radioactive: true,
+      natural: false,
+    });
+    expect(result.structuredContent).not.toHaveProperty('electron_configuration_semantic');
+    const text = expectText(result.content);
+    expect(text).toContain('**Density:** N/A');
+    expect(text).toContain('**Melting point:** N/A');
+    expect(text).toContain('**Boiling point:** N/A');
+    expect(text).toContain('**Phase at STP:** Expected to be a Gas');
+  });
+
+  it('matches PubChem numeric values for W, Ta, Ra, Pb, and He (#73)', async () => {
+    const cases = [
+      { query: 'W', expected: { symbol: 'W', boiling_point_k: 5828 } },
+      { query: 'Ta', expected: { symbol: 'Ta', density_g_per_cm3: 16.4 } },
+      { query: 'Ra', expected: { symbol: 'Ra', density_g_per_cm3: 5, boiling_point_k: 1413 } },
+      { query: 'Pb', expected: { symbol: 'Pb', electronegativity_pauling: 2.33 } },
+      { query: 'He', expected: { symbol: 'He', melting_point_k: 0.95 } },
+    ] as const;
+
+    for (const { query, expected } of cases) {
+      const result = await runToolContract(refElementLookup, { query, by: 'symbol' });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject(expected);
+    }
+  });
+
+  it('validates all 118 elements against output schema, preserves Z=110–118 predicted phases and #21 antiquity (#73)', async () => {
+    const categories = new Set<string>();
+    for (let z = 1; z <= 118; z++) {
+      const result = await runToolContract(refElementLookup, { query: String(z), by: 'number' });
+      expect(result.isError).toBeFalsy();
+      const parsed = refElementLookup.output.parse(result.structuredContent);
+      categories.add(parsed.category);
+      if (z >= 110 && z <= 117) {
+        expect(parsed.phase_at_stp).toBe('Expected to be a Solid');
+      } else if (z === 118) {
+        expect(parsed.phase_at_stp).toBe('Expected to be a Gas');
+      }
+    }
+    expect(categories.size).toBe(9);
+
+    // #21 antiquity behavior preserved for Carbon, Zinc, and Bismuth
+    for (const sym of ['C', 'Zn', 'Bi']) {
+      const res = await runToolContract(refElementLookup, { query: sym, by: 'symbol' });
+      expect(res.structuredContent).toMatchObject({
+        discovery_year: null,
+        discovery_scientists: 'Ancient',
+      });
+      expect(expectText(res.content)).toContain('**Discovered:** Known since antiquity');
+    }
   });
 
   it('throws for unrecognized query', async () => {
@@ -80,7 +135,7 @@ describe('refElementLookup', () => {
     expect(() => refElementLookup.handler(input, ctx)).toThrow(/No element matched/);
   });
 
-  it.each(['6abc', '74.9', '1e2', '+6', '-6', ' 6', '6 ', '6\n', '０６', '119'])(
+  it.each(['6abc', '74.9', '1e2', '+6', '-6', ' 6', '6 ', ' 26 ', '6\n', '０６', '119'])(
     'returns no_match for atomic-number query %j in both modes',
     async (query) => {
       for (const by of ['auto', 'number'] as const) {
@@ -168,7 +223,7 @@ describe('refElementLookup', () => {
       phase_at_stp: 'Solid',
       radioactive: false,
       natural: true,
-      dataset_version: 'PubChem/IUPAC 2024',
+      dataset_version: 'PubChem Periodic Table (2026)',
     };
     const blocks = refElementLookup.format!(output);
     expect(blocks.length).toBeGreaterThan(0);
@@ -177,7 +232,7 @@ describe('refElementLookup', () => {
     expect(text).toContain('Carbon');
     expect(text).toContain('Z=6');
     expect(text).toContain('12.011');
-    expect(text).toContain('PubChem/IUPAC 2024');
+    expect(text).toContain('PubChem Periodic Table (2026)');
   });
 
   it('formats antiquity elements as "Known since antiquity"', () => {
@@ -202,7 +257,7 @@ describe('refElementLookup', () => {
       phase_at_stp: 'Solid',
       radioactive: false,
       natural: true,
-      dataset_version: 'PubChem/IUPAC 2024',
+      dataset_version: 'PubChem Periodic Table (2026)',
     };
     const blocks = refElementLookup.format!(output);
     const text = expectText(blocks);
@@ -217,7 +272,7 @@ describe('refElementLookup', () => {
       name: 'Oganesson',
       atomic_mass: null,
       atomic_mass_estimated: true,
-      electron_configuration: '[Rn] 5f14 6d10 7s2 7p6',
+      electron_configuration: '[Rn]7s2 7p6 5f14 6d10 (predicted)',
       group: 18,
       period: 7,
       block: 'p',
@@ -229,10 +284,10 @@ describe('refElementLookup', () => {
       discovery_year: 2002,
       discovery_scientists: 'Oganessian et al.',
       appearance: null,
-      phase_at_stp: 'Solid',
+      phase_at_stp: 'Expected to be a Gas',
       radioactive: true,
       natural: false,
-      dataset_version: 'PubChem/IUPAC 2024',
+      dataset_version: 'PubChem Periodic Table (2026)',
     };
     const blocks = refElementLookup.format!(output);
     const text = expectText(blocks);

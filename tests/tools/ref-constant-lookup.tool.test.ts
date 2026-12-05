@@ -3,8 +3,9 @@
  * @module tests/tools/ref-constant-lookup.tool.test
  */
 
-import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { constants } from '@/data/physical-constants.js';
 import { refConstantLookup } from '@/mcp-server/tools/definitions/ref-constant-lookup.tool.js';
 import { initConstantsService } from '@/services/constants/constants-service.js';
 import { expectText } from '../test-helpers.js';
@@ -260,5 +261,109 @@ describe('refConstantLookup', () => {
       ctx,
     );
     expect(molarGas.related.map((r) => r.name)).toContain('molar volume of ideal gas (STP)');
+  });
+
+  it('resolves all 32 constants as exact_name by exact NIST CODATA 2022 allascii.txt name (#72)', async () => {
+    const nistCases: Array<[string, string]> = [
+      ['speed of light in vacuum', 'c'],
+      ['Planck constant', 'h'],
+      ['reduced Planck constant', 'ℏ'],
+      ['elementary charge', 'e'],
+      ['Avogadro constant', 'N_A'],
+      ['Boltzmann constant', 'k_B'],
+      ['Newtonian constant of gravitation', 'G'],
+      ['electron mass', 'm_e'],
+      ['proton mass', 'm_p'],
+      ['neutron mass', 'm_n'],
+      ['vacuum electric permittivity', 'ε₀'],
+      ['vacuum mag. permeability', 'μ₀'],
+      ['fine-structure constant', 'α'],
+      ['Rydberg constant', 'R∞'],
+      ['Faraday constant', 'F'],
+      ['molar gas constant', 'R'],
+      ['Stefan-Boltzmann constant', 'σ'],
+      ['Wien wavelength displacement law constant', 'b'],
+      ['atomic mass constant', 'm_u'],
+      ['Bohr radius', 'a₀'],
+      ['Bohr magneton', 'μ_B'],
+      ['nuclear magneton', 'μ_N'],
+      ['electron volt', 'eV'],
+      ['molar volume of ideal gas (273.15 K, 101.325 kPa)', 'V_m'],
+      ['standard acceleration of gravity', 'g_n'],
+      ['standard atmosphere', 'atm'],
+      ['proton-electron mass ratio', 'm_p/m_e'],
+      ['Compton wavelength', 'λ_C'],
+      ['classical electron radius', 'r_e'],
+      ['von Klitzing constant', 'R_K'],
+      ['Josephson constant', 'K_J'],
+      ['mag. flux quantum', 'Φ₀'],
+    ];
+    expect(nistCases).toHaveLength(32);
+
+    for (const [nistName, expectedSymbol] of nistCases) {
+      const result = await runToolContract(refConstantLookup, { query: nistName });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        symbol: expectedSymbol,
+        match_strategy: 'exact_name',
+      });
+      expect(expectText(result.content)).toContain('exact_name');
+    }
+  });
+
+  it('resolves all 30 non-null codata_id slugs verbatim and space-separated as exact_name while keeping canonical symbols exact_symbol (#72)', async () => {
+    const withCodataId = constants.filter((c) => c.codata_id !== null);
+    expect(withCodataId).toHaveLength(30);
+
+    for (const c of withCodataId) {
+      const slug = c.codata_id!;
+      const spaced = slug.replaceAll('-', ' ');
+      for (const query of [slug, spaced]) {
+        const result = await runToolContract(refConstantLookup, { query });
+        expect(result.isError).toBeFalsy();
+        expect(result.structuredContent).toMatchObject({
+          name: c.name,
+          symbol: c.symbol,
+          codata_id: slug,
+          match_strategy: 'exact_name',
+        });
+      }
+      const bySymbol = await runToolContract(refConstantLookup, { query: c.symbol });
+      expect(bySymbol.isError).toBeFalsy();
+      expect(bySymbol.structuredContent).toMatchObject({
+        name: c.name,
+        match_strategy: 'exact_symbol',
+      });
+    }
+  });
+
+  it('returns CODATA 2022 values and uncertainties for neutron mass and proton-electron mass ratio (#63)', async () => {
+    const neutron = await runToolContract(refConstantLookup, { query: 'neutron mass' });
+    expect(neutron.isError).toBeFalsy();
+    expect(neutron.structuredContent).toMatchObject({
+      name: 'neutron mass',
+      value: 1.67492750056e-27,
+      uncertainty: 8.5e-37,
+      uncertainty_relative: '5.1 × 10⁻¹⁰',
+      exact: false,
+    });
+    const neutronText = expectText(neutron.content);
+    expect(neutronText).toContain('1.67492750056e-27');
+    expect(neutronText).toContain('5.1 × 10⁻¹⁰');
+
+    const ratio = await runToolContract(refConstantLookup, {
+      query: 'proton-electron mass ratio',
+    });
+    expect(ratio.isError).toBeFalsy();
+    expect(ratio.structuredContent).toMatchObject({
+      name: 'proton-electron mass ratio',
+      value: 1836.152673426,
+      uncertainty: 3.2e-8,
+      uncertainty_relative: '1.7 × 10⁻¹¹',
+      exact: false,
+    });
+    const ratioText = expectText(ratio.content);
+    expect(ratioText).toContain('1836.152673426');
+    expect(ratioText).toContain('1.7 × 10⁻¹¹');
   });
 });

@@ -41,14 +41,41 @@ describe('refElementsResource', () => {
     expect(result.name).toBe('Hydrogen');
   });
 
-  it('returns Oganesson (Z=118) — maximum atomic number', () => {
+  it('returns Oganesson (Z=118) with null PubChem-empty fields and predicted phase (#73)', () => {
     const ctx = createMockContext({ errors: refElementsResource.errors });
     const params = refElementsResource.params!.parse({ number: '118' });
     const result = expectSync(refElementsResource.handler(params, ctx));
     expect(result.number).toBe(118);
     expect(result.symbol).toBe('Og');
+    expect(result.atomic_mass).toBe(295.216);
+    expect(result.density_g_per_cm3).toBeNull();
+    expect(result.melting_point_k).toBeNull();
+    expect(result.boiling_point_k).toBeNull();
+    expect(result.electronegativity_pauling).toBeNull();
+    expect(result.phase_at_stp).toBe('Expected to be a Gas');
     expect(result.radioactive).toBe(true);
     expect(result.natural).toBe(false);
+    expect(result).not.toHaveProperty('electron_configuration_semantic');
+  });
+
+  it('validates Z=110–118 predicted phases and PubChem values for W, He against resource schema (#73)', () => {
+    const ctx = createMockContext({ errors: refElementsResource.errors });
+    for (let z = 110; z <= 118; z++) {
+      const params = refElementsResource.params!.parse({ number: String(z) });
+      const result = expectSync(refElementsResource.handler(params, ctx));
+      const parsed = refElementsResource.output!.parse(result);
+      expect(parsed.phase_at_stp).toBe(
+        z === 118 ? 'Expected to be a Gas' : 'Expected to be a Solid',
+      );
+    }
+    const tungsten = expectSync(
+      refElementsResource.handler(refElementsResource.params!.parse({ number: '74' }), ctx),
+    );
+    expect(tungsten.boiling_point_k).toBe(5828);
+    const helium = expectSync(
+      refElementsResource.handler(refElementsResource.params!.parse({ number: '2' }), ctx),
+    );
+    expect(helium.melting_point_k).toBe(0.95);
   });
 
   it('returns Gold (Z=79)', () => {

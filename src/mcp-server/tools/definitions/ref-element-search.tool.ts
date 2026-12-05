@@ -26,10 +26,12 @@ const RangeSchema = z.object({
   max: z.number().describe('Maximum value (inclusive).'),
 });
 
+const VALID_CATEGORIES_LIST =
+  'alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide, actinide';
+
 export const refElementSearch = tool('ref_element_search', {
   title: 'Element Search',
-  description:
-    'Filter periodic table elements by category, group, period, atomic number range, or atomic mass range. At least one filter is required. Returns matching elements as a summary list. Use ref_element_lookup for the full record on a specific element. Valid categories: alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide, actinide.',
+  description: `Filter periodic table elements by category, group, period, atomic number range, or atomic mass range. At least one filter is required. Returns matching elements as a summary list. Use ref_element_lookup for the full record on a specific element. Valid categories: ${VALID_CATEGORIES_LIST}, or halogen (group 17).`,
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
@@ -37,7 +39,7 @@ export const refElementSearch = tool('ref_element_search', {
       .string()
       .optional()
       .describe(
-        'Element category (partial match): alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide, actinide.',
+        `Element category (singular, plural, or partial match): ${VALID_CATEGORIES_LIST}, or halogen (group 17).`,
       ),
     group: z
       .number()
@@ -157,7 +159,7 @@ export const refElementSearch = tool('ref_element_search', {
 
     if (total_matches === 0) {
       const filterDesc = [
-        input.category && `category=${quoteCallerFilter(input.category)}`,
+        searchOpts.category && `category=${quoteCallerFilter(searchOpts.category)}`,
         input.group != null && `group=${input.group}`,
         input.period != null && `period=${input.period}`,
         input.atomic_number_range &&
@@ -167,9 +169,10 @@ export const refElementSearch = tool('ref_element_search', {
       ]
         .filter(Boolean)
         .join(', ');
-      ctx.enrich.notice(
-        `No elements matched filters: ${filterDesc}. Try a broader category or wider range.`,
-      );
+      const hint = searchOpts.category
+        ? `Valid categories: ${VALID_CATEGORIES_LIST}, or halogen (group 17).`
+        : 'Try a broader category or wider range.';
+      ctx.enrich.notice(`No elements matched filters: ${filterDesc}. ${hint}`);
     }
 
     return { results };
