@@ -31,3 +31,17 @@ export function expectText(blocks: ContentBlock[]): string {
   if (block?.type !== 'text') throw new TypeError('Expected a text content block.');
   return block.text;
 }
+
+/** Joins all text content blocks (including enrichment trailers) with newlines. */
+export function expectAllText(blocks: ContentBlock[]): string {
+  return blocks
+    .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+    .map((block) => block.text)
+    .join('\n');
+}
+
+/** Matches the active runtime's timezone `dataset_version` format (`IANA tzdata` on Node, `ICU` on Bun). */
+export function expectedTimezoneDatasetVersionPattern(): RegExp {
+  const { tz } = process.versions as Readonly<{ tz?: string }>;
+  return tz ? /^IANA tzdata .+, @vvo\/tzdb \d+\.\d+\.\d+/ : /^ICU .+, @vvo\/tzdb \d+\.\d+\.\d+/;
+}
