@@ -42,3 +42,14 @@ export interface CountrySummary {
   name: string;
   region: string;
 }
+
+export interface GeoLookupCandidate {
+  alpha2: string;
+  name: string;
+}
+
+export type GeoLookupResult =
+  | { kind: 'match'; record: CountryRecord; fuzzy: boolean }
+  | { kind: 'ambiguous'; candidates: GeoLookupCandidate[] }
+  | { kind: 'numeric_unsupported' }
+  | { kind: 'not_found' };

@@ -39,6 +39,7 @@ const toolFailureReply = z.object({
 
 const toolFailureCodes = {
   no_match: JsonRpcErrorCode.NotFound,
+  ambiguous_match: JsonRpcErrorCode.ValidationError,
   invalid_at: JsonRpcErrorCode.ValidationError,
   invalid_timezone: JsonRpcErrorCode.ValidationError,
   invalid_datetime: JsonRpcErrorCode.ValidationError,
@@ -65,6 +66,7 @@ describe('tool failure severity', () => {
 
   it.each<[string, Record<string, unknown>, keyof typeof toolFailureCodes]>([
     ['ref_geo_lookup', { query: 'Atlantis' }, 'no_match'],
+    ['ref_geo_lookup', { query: 'Korea' }, 'ambiguous_match'],
     ['ref_element_lookup', { query: 'Unobtainium' }, 'no_match'],
     ['ref_constant_lookup', { query: 'fictional constant xxzz' }, 'no_match'],
     ['ref_http_status', { query: '999' }, 'no_match'],

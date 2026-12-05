@@ -3,10 +3,11 @@
  * @module tests/tools/ref-geo-lookup.tool.test
  */
 
-import { createMockContext, getEnrichment } from '@cyanheads/mcp-ts-core/testing';
+import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { refGeoLookup } from '@/mcp-server/tools/definitions/ref-geo-lookup.tool.js';
-import { initGeoService } from '@/services/geo/geo-service.js';
+import { getGeoService, initGeoService } from '@/services/geo/geo-service.js';
 import { initTimezoneService } from '@/services/timezone/timezone-service.js';
 import { expectText } from '../test-helpers.js';
 
@@ -104,6 +105,7 @@ describe('refGeoLookup', () => {
       tld: '.de',
       flag: '🇩🇪',
       timezones: ['Europe/Berlin'],
+      dataset_version: 'countries-list 3.4.1',
     };
     const blocks = refGeoLookup.format!(output);
     const text = expectText(blocks);
@@ -116,6 +118,7 @@ describe('refGeoLookup', () => {
     expect(text).toContain('Euro');
     expect(text).toContain('+49');
     expect(text).toContain('Europe/Berlin');
+    expect(text).toContain('**Dataset:** countries-list 3.4.1');
   });
 
   it('formats null capital and subregion gracefully', () => {
@@ -133,6 +136,7 @@ describe('refGeoLookup', () => {
       tld: '.aq',
       flag: '🇦🇶',
       timezones: [],
+      dataset_version: 'countries-list 3.4.1',
     };
     const blocks = refGeoLookup.format!(output);
     const text = expectText(blocks);
@@ -153,5 +157,207 @@ describe('refGeoLookup', () => {
     const input = refGeoLookup.input.parse({ query: 'JP' });
     const result = await refGeoLookup.handler(input, ctx);
     expect(result.tld).toBe('.jp');
+  });
+
+  // Characterization: exact names that are substrings of other countries stay unambiguous
+  it.each([
+    ['Guinea', 'GN'],
+    ['Sudan', 'SD'],
+    ['Samoa', 'WS'],
+    ['Dominica', 'DM'],
+    ['Niger', 'NE'],
+    ['Georgia', 'GE'],
+  ])(
+    'resolves exact substring country name %s to %s with no fuzzy notice',
+    async (query, alpha2) => {
+      const ctx = createMockContext({ errors: refGeoLookup.errors });
+      const input = refGeoLookup.input.parse({ query });
+      const result = await refGeoLookup.handler(input, ctx);
+      expect(result.alpha2).toBe(alpha2);
+      expect(getEnrichment(ctx).notice).toBeUndefined();
+    },
+  );
+
+  // Characterization: strict code modes reject non-ISO aliases
+  it.each([
+    ['UK', 'alpha2'],
+    ['UAE', 'alpha3'],
+  ] as const)('keeps by: %s strict — rejects %s as no_match', async (query, by) => {
+    const ctx = createMockContext({ errors: refGeoLookup.errors });
+    const input = refGeoLookup.input.parse({ query, by });
+    expect(() => refGeoLookup.handler(input, ctx)).toThrow(
+      expect.objectContaining({
+        data: expect.objectContaining({ reason: 'no_match' }),
+      }),
+    );
+  });
+
+  // #60: trimming, diacritic folding, leading "The ", and unambiguous aliases
+  it.each([
+    ['UK', 'GB'],
+    ['Great Britain', 'GB'],
+    ['Britain', 'GB'],
+    ['America', 'US'],
+    ['United States of America', 'US'],
+    ['USA', 'US'],
+    ['UAE', 'AE'],
+    ['DRC', 'CD'],
+    ['DR Congo', 'CD'],
+    ['Congo-Kinshasa', 'CD'],
+    ['Congo-Brazzaville', 'CG'],
+    ['Turkey', 'TR'],
+    ['Czech Republic', 'CZ'],
+    ['Holland', 'NL'],
+    ['Burma', 'MM'],
+    ['Cape Verde', 'CV'],
+    ['Swaziland', 'SZ'],
+    ['Macau', 'MO'],
+    ['DPRK', 'KP'],
+    ['Republic of Korea', 'KR'],
+    ['Turkiye', 'TR'],
+    ['Viet Nam', 'VN'],
+    ["Cote d'Ivoire", 'CI'],
+    ['The Netherlands', 'NL'],
+    ['The Gambia', 'GM'],
+    ['The Bahamas', 'BS'],
+    ['  UK  ', 'GB'],
+    ['  DE  ', 'DE'],
+    ['  USA  ', 'US'],
+  ])('resolves %j to %s with no fuzzy notice', async (query, expectedAlpha2) => {
+    const result = await runToolContract(refGeoLookup, { query });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({ alpha2: expectedAlpha2 });
+    expect((result.structuredContent as Record<string, unknown>).notice).toBeUndefined();
+    const text = expectText(result.content);
+    expect(text).toContain(`(${expectedAlpha2} /`);
+  });
+
+  it('trims query in strict alpha2, alpha3, and name modes', async () => {
+    const r2 = await runToolContract(refGeoLookup, { query: '  de  ', by: 'alpha2' });
+    expect(r2.structuredContent).toMatchObject({ alpha2: 'DE' });
+    const r3 = await runToolContract(refGeoLookup, { query: '  usa  ', by: 'alpha3' });
+    expect(r3.structuredContent).toMatchObject({ alpha2: 'US' });
+    const rn = await runToolContract(refGeoLookup, { query: '  USA  ', by: 'name' });
+    expect(rn.structuredContent).toMatchObject({ alpha2: 'US' });
+  });
+
+  it.each([
+    [
+      'Korea',
+      [
+        { alpha2: 'KP', name: 'North Korea' },
+        { alpha2: 'KR', name: 'South Korea' },
+      ],
+    ],
+    [
+      'Congo',
+      [
+        { alpha2: 'CD', name: 'Democratic Republic of the Congo' },
+        { alpha2: 'CG', name: 'Republic of the Congo' },
+      ],
+    ],
+    [
+      'Virgin Islands',
+      [
+        { alpha2: 'VG', name: 'British Virgin Islands' },
+        { alpha2: 'VI', name: 'U.S. Virgin Islands' },
+      ],
+    ],
+  ])(
+    'fails multi-match fuzzy query %j with ambiguous_match and candidate codes/names',
+    async (query, candidates) => {
+      const result = await runToolContract(refGeoLookup, { query });
+      expect(result.isError).toBe(true);
+      const firstCode = candidates[0]?.alpha2 ?? '';
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.ValidationError,
+          data: {
+            reason: 'ambiguous_match',
+            candidates,
+            recovery: { hint: expect.stringContaining(firstCode) },
+          },
+        },
+      });
+      const text = expectText(result.content);
+      expect(text).toContain('ambiguous_match');
+      for (const c of candidates) {
+        expect(text).toContain(c.alpha2);
+        expect(text).toContain(c.name);
+      }
+    },
+  );
+
+  it('escapes control characters in ambiguous_match messages', async () => {
+    const result = await runToolContract(refGeoLookup, { query: '\tKorea' });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.ValidationError,
+        message: expect.stringContaining('\\u{0009}Korea'),
+        data: { reason: 'ambiguous_match' },
+      },
+    });
+    expect(expectText(result.content)).toContain('\\u{0009}Korea');
+  });
+
+  // #61: complete currency names and symbols from countries-list/currencies
+  it('returns full English currency names and symbols for all 160 codes used across countries', () => {
+    const seen = new Map<string, { name: string; symbol: string | null }>();
+    for (const country of getGeoService().getAllCountries()) {
+      for (const cur of country.currencies) {
+        seen.set(cur.code, { name: cur.name, symbol: cur.symbol });
+        expect(cur.name).not.toBe(cur.code);
+        expect(cur.symbol).not.toBe(cur.code);
+      }
+    }
+    expect(seen.size).toBe(160);
+    expect(seen.get('XOF')).toEqual({ name: 'West African CFA Franc', symbol: 'F\u202FCFA' });
+    expect(seen.get('CHE')).toEqual({ name: 'WIR Euro', symbol: null });
+    expect(seen.get('CHF')).toEqual({ name: 'Swiss Franc', symbol: null });
+  });
+
+  it('renders full currency name on both structuredContent and content for SN', async () => {
+    const result = await runToolContract(refGeoLookup, { query: 'SN' });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      alpha2: 'SN',
+      currencies: [{ code: 'XOF', name: 'West African CFA Franc', symbol: 'F\u202FCFA' }],
+    });
+    expect(expectText(result.content)).toContain('West African CFA Franc (XOF');
+  });
+
+  // #63: seven undelegated ccTLDs absent from the IANA root zone
+  it.each(['BL', 'BQ', 'EH', 'MF', 'TA', 'UM', 'XK'])(
+    'returns tld: null (formatted as N/A) for undelegated ccTLD %s (#63)',
+    async (alpha2) => {
+      const result = await runToolContract(refGeoLookup, { query: alpha2, by: 'alpha2' });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({ alpha2, tld: null });
+      expect(expectText(result.content)).toContain('**TLD:** N/A');
+    },
+  );
+
+  it('leaves GB (.uk) and all other 244 delegated countries with non-null ccTLDs (#63)', () => {
+    const undelegated = new Set(['BL', 'BQ', 'EH', 'MF', 'TA', 'UM', 'XK']);
+    const all = getGeoService().getAllCountries();
+    expect(all).toHaveLength(252);
+    for (const c of all) {
+      if (undelegated.has(c.alpha2)) {
+        expect(c.tld, `${c.alpha2} should have null tld`).toBeNull();
+      } else if (c.alpha2 === 'GB') {
+        expect(c.tld).toBe('.uk');
+      } else {
+        expect(c.tld, `${c.alpha2} tld`).toBe(`.${c.alpha2.toLowerCase()}`);
+      }
+    }
+  });
+
+  it('exposes dataset_version on structuredContent and content (#71)', async () => {
+    const result = await runToolContract(refGeoLookup, { query: 'DE' });
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as { dataset_version?: string };
+    expect(sc.dataset_version).toMatch(/^countries-list \d+\.\d+\.\d+/);
+    expect(expectText(result.content)).toContain(`**Dataset:** ${sc.dataset_version}`);
   });
 });

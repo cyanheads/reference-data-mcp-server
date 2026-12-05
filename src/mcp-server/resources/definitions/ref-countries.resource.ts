@@ -5,7 +5,7 @@
 
 import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { getGeoService } from '@/services/geo/geo-service.js';
+import { DATASET_VERSION, getGeoService } from '@/services/geo/geo-service.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
 
 export const refCountriesResource = resource('ref://countries/{alpha2}', {
@@ -60,6 +60,7 @@ export const refCountriesResource = resource('ref://countries/{alpha2}', {
       .describe('Country-code top-level domain (e.g., ".de"), or null if not applicable.'),
     flag: z.string().describe('Flag emoji.'),
     timezones: z.array(z.string()).describe('IANA timezone IDs observed in this country.'),
+    dataset_version: z.string().describe('Bundled country dataset version (countries-list).'),
   }),
 
   errors: [
@@ -81,6 +82,6 @@ export const refCountriesResource = resource('ref://countries/{alpha2}', {
         { alpha2: params.alpha2 },
       );
     }
-    return record;
+    return { ...record, dataset_version: DATASET_VERSION };
   },
 });

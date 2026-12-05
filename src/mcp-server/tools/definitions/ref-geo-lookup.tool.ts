@@ -6,7 +6,7 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
-import { getGeoService } from '@/services/geo/geo-service.js';
+import { DATASET_VERSION, getGeoService } from '@/services/geo/geo-service.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
 
 const CurrencySchema = z.object({
@@ -20,22 +20,26 @@ const LanguageSchema = z.object({
   name: z.string().describe('English name of the language.'),
 });
 
+const MAX_HINT_CANDIDATES = 10;
+
 export const refGeoLookup = tool('ref_geo_lookup', {
   title: 'Country Lookup',
   description:
-    'Look up a country by name, ISO alpha-2 code (2 letters), or ISO alpha-3 code (3 letters). Returns the full record: capital, region, official languages, currencies, calling codes, TLD, flag emoji, and IANA timezone IDs. Accepts fuzzy name matching — "Brasil" and "Brazil" both resolve.',
+    'Look up a country by name, common English alias (e.g., "UK", "USA", "UAE", "Turkey", "Holland"), ISO alpha-2 code (2 letters), or ISO alpha-3 code (3 letters). Returns the full record: capital, region, subregion, official languages, currencies, calling codes, TLD, flag emoji, and IANA timezone IDs. Name matching folds diacritics ("Turkiye", "Viet Nam", "Cote d\'Ivoire"), ignores a leading "The ", and falls back to fuzzy matching only when a single country matches (ambiguous fuzzy queries like "Korea" or "Congo" fail with candidate codes).',
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
     query: z
       .string()
       .describe(
-        'Country name (e.g., "Germany"), ISO alpha-2 code (e.g., "DE"), or ISO alpha-3 code (e.g., "DEU").',
+        'Country name or common alias (e.g., "Germany", "UK"), ISO alpha-2 code (e.g., "DE"), or ISO alpha-3 code (e.g., "DEU").',
       ),
     by: z
       .enum(['auto', 'name', 'alpha2', 'alpha3'])
       .default('auto')
-      .describe('Lookup strategy: auto tries alpha2, alpha3, then name in order.'),
+      .describe(
+        'Lookup strategy: auto tries strict alpha2, strict alpha3, then name/alias/fuzzy in order; alpha2 and alpha3 accept ISO 3166-1 codes only.',
+      ),
   }),
 
   output: z.object({
@@ -71,6 +75,7 @@ export const refGeoLookup = tool('ref_geo_lookup', {
     timezones: z
       .array(z.string())
       .describe('IANA timezone IDs observed in this country (e.g., "America/New_York").'),
+    dataset_version: z.string().describe('Bundled country dataset version (countries-list).'),
   }),
 
   // Agent-facing context: signals when the country was resolved by fuzzy name matching
@@ -80,7 +85,7 @@ export const refGeoLookup = tool('ref_geo_lookup', {
       .string()
       .optional()
       .describe(
-        'Present only when the country was resolved via fuzzy name matching (starts-with or contains), not an exact code or name hit. Echoes the query and the resolved country so the caller can normalize follow-up lookups.',
+        'Present only when the country was resolved via single-match fuzzy name matching (starts-with or contains), not an exact code, name, diacritic-folded name, leading-"The " form, or alias hit. Echoes the query and the resolved country so the caller can normalize follow-up lookups.',
       ),
   },
 
@@ -98,6 +103,14 @@ export const refGeoLookup = tool('ref_geo_lookup', {
       when: 'No country matched the query.',
       recovery: 'Try a different spelling or use ref_geo_search with a keyword to browse.',
     },
+    {
+      reason: 'ambiguous_match',
+      severity: 'notice',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The query matched multiple countries via fuzzy name matching.',
+      recovery:
+        'Retry ref_geo_lookup with the exact country name or ISO alpha-2 code from the candidates, or use ref_geo_search to browse.',
+    },
   ],
 
   handler(input, ctx) {
@@ -105,16 +118,37 @@ export const refGeoLookup = tool('ref_geo_lookup', {
       throw ctx.fail('no_match', 'Empty query. Provide a country name, alpha-2, or alpha-3 code.');
     }
     const match = getGeoService().lookup(input.query, input.by, ctx);
-    if (match === 'numeric_unsupported') {
+    if (match.kind === 'numeric_unsupported') {
       throw ctx.fail(
         'no_match',
         'Numeric country code lookup is not supported. Use alpha2 or alpha3 codes, or try the country name.',
       );
     }
-    if (!match) {
+    if (match.kind === 'not_found') {
       throw ctx.fail(
         'no_match',
         `No country matched "${escapeCallerText(input.query)}". Try a different spelling or use ref_geo_search with a keyword.`,
+      );
+    }
+    if (match.kind === 'ambiguous') {
+      const shown = match.candidates
+        .slice(0, MAX_HINT_CANDIDATES)
+        .map((c) => `${c.name} (${c.alpha2})`)
+        .join(', ');
+      const overflow =
+        match.candidates.length > MAX_HINT_CANDIDATES
+          ? `, and ${match.candidates.length - MAX_HINT_CANDIDATES} more`
+          : '';
+      const candidateList = `${shown}${overflow}`;
+      throw ctx.fail(
+        'ambiguous_match',
+        `Ambiguous country query "${escapeCallerText(input.query)}" matched ${match.candidates.length} countries: ${candidateList}.`,
+        {
+          candidates: match.candidates,
+          recovery: {
+            hint: `Retry ref_geo_lookup with an exact name or ISO alpha-2 code (${candidateList}), or use ref_geo_search to browse.`,
+          },
+        },
       );
     }
 
@@ -139,6 +173,7 @@ export const refGeoLookup = tool('ref_geo_lookup', {
       tld: result.tld,
       flag: result.flag,
       timezones: result.timezones,
+      dataset_version: DATASET_VERSION,
     };
   },
 
@@ -154,6 +189,7 @@ export const refGeoLookup = tool('ref_geo_lookup', {
       `**Calling codes:** ${result.calling_codes.join(', ') || 'N/A'}`,
       `**TLD:** ${result.tld ?? 'N/A'}`,
       `**Timezones:** ${result.timezones.length > 0 ? result.timezones.join(', ') : 'N/A'}`,
+      `**Dataset:** ${result.dataset_version}`,
     ];
     return [{ type: 'text', text: lines.join('\n') }];
   },

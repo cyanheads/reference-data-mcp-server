@@ -88,6 +88,46 @@ describe('refCountriesResource', () => {
     }
   });
 
+  it('returns full English currency name and symbol for SN (XOF) and null symbol for CH (CHF/CHE)', () => {
+    const ctx = createMockContext({ errors: refCountriesResource.errors });
+    const sn = expectSync(
+      refCountriesResource.handler(refCountriesResource.params!.parse({ alpha2: 'SN' }), ctx),
+    );
+    expect(sn.currencies).toEqual([
+      { code: 'XOF', name: 'West African CFA Franc', symbol: 'F\u202FCFA' },
+    ]);
+
+    const ch = expectSync(
+      refCountriesResource.handler(refCountriesResource.params!.parse({ alpha2: 'CH' }), ctx),
+    );
+    expect(ch.currencies).toContainEqual({ code: 'CHF', name: 'Swiss Franc', symbol: null });
+    expect(ch.currencies).toContainEqual({ code: 'CHE', name: 'WIR Euro', symbol: null });
+  });
+
+  it('returns populated UN M49 subregions for previously-null territories and ZM/ZW', () => {
+    const ctx = createMockContext({ errors: refCountriesResource.errors });
+    const xk = expectSync(
+      refCountriesResource.handler(refCountriesResource.params!.parse({ alpha2: 'XK' }), ctx),
+    );
+    expect(xk.subregion).toBe('Southern Europe');
+    const zm = expectSync(
+      refCountriesResource.handler(refCountriesResource.params!.parse({ alpha2: 'ZM' }), ctx),
+    );
+    expect(zm.subregion).toBe('Eastern Africa');
+  });
+
+  it.each(['BL', 'BQ', 'EH', 'MF', 'TA', 'UM', 'XK'])(
+    'returns tld: null for undelegated ccTLD %s (#63)',
+    (alpha2) => {
+      const ctx = createMockContext({ errors: refCountriesResource.errors });
+      const record = expectSync(
+        refCountriesResource.handler(refCountriesResource.params!.parse({ alpha2 }), ctx),
+      );
+      expect(record.tld).toBeNull();
+      expect(() => refCountriesResource.output!.parse(record)).not.toThrow();
+    },
+  );
+
   // Error paths — resource handler is synchronous, throws directly
   it('throws NotFound for unrecognized alpha2 code', () => {
     const ctx = createMockContext({ errors: refCountriesResource.errors });
@@ -201,6 +241,7 @@ describe('refCountriesResource through resources/read', () => {
     const record = JSON.parse(reply.result?.contents[0]?.text ?? '');
     expect(record.alpha2).toBe('US');
     expect(record.name).toBe('United States');
+    expect(record.dataset_version).toMatch(/^countries-list \d+\.\d+\.\d+/);
   });
 
   it('reads a percent-encoded code as the code it encodes', async () => {

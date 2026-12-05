@@ -9,10 +9,20 @@ import {
   getCountryData,
   getEmojiFlag,
   languages,
+  type TCountryCode,
+  type TCurrencyCode,
   type TLanguageCode,
 } from 'countries-list';
+import { currencies as currencyCatalog } from 'countries-list/currencies';
+import { readPackageVersion } from '../package-version.js';
 import { getTimezoneService } from '../timezone/timezone-service.js';
-import type { CountryRecord, CountrySummary, Currency } from './types.js';
+import type { CountryRecord, CountrySummary, Currency, GeoLookupResult } from './types.js';
+
+/** Version of the bundled `countries-list` dataset. */
+export const DATASET_VERSION = `countries-list ${readPackageVersion('countries-list')}`;
+
+/** Maximum number of country summaries returned per page in `ref_geo_search`. */
+export const MAX_GEO_SEARCH_LIMIT = 100;
 
 // Continent code → name mapping
 const CONTINENT_NAMES: Record<string, string> = {
@@ -25,7 +35,7 @@ const CONTINENT_NAMES: Record<string, string> = {
   SA: 'Americas',
 };
 
-// Subregion data — not available in countries-list, maintained manually for major regions
+// UN M49 subregion mapping — not available in countries-list; covers all 252 country codes.
 const SUBREGIONS: Record<string, string> = {
   DZ: 'Northern Africa',
   EG: 'Northern Africa',
@@ -34,6 +44,7 @@ const SUBREGIONS: Record<string, string> = {
   SD: 'Northern Africa',
   TN: 'Northern Africa',
   EH: 'Northern Africa',
+  AC: 'Western Africa',
   BJ: 'Western Africa',
   BF: 'Western Africa',
   CV: 'Western Africa',
@@ -50,6 +61,7 @@ const SUBREGIONS: Record<string, string> = {
   SH: 'Western Africa',
   SN: 'Western Africa',
   SL: 'Western Africa',
+  TA: 'Western Africa',
   TG: 'Western Africa',
   AO: 'Middle Africa',
   CM: 'Middle Africa',
@@ -60,13 +72,12 @@ const SUBREGIONS: Record<string, string> = {
   GQ: 'Middle Africa',
   GA: 'Middle Africa',
   ST: 'Middle Africa',
-  ZM: 'Middle Africa',
-  ZW: 'Middle Africa',
   BI: 'Eastern Africa',
   KM: 'Eastern Africa',
   DJ: 'Eastern Africa',
   ER: 'Eastern Africa',
   ET: 'Eastern Africa',
+  IO: 'Eastern Africa',
   KE: 'Eastern Africa',
   MG: 'Eastern Africa',
   MW: 'Eastern Africa',
@@ -77,9 +88,12 @@ const SUBREGIONS: Record<string, string> = {
   SC: 'Eastern Africa',
   SO: 'Eastern Africa',
   SS: 'Eastern Africa',
+  TF: 'Eastern Africa',
   TZ: 'Eastern Africa',
   UG: 'Eastern Africa',
   YT: 'Eastern Africa',
+  ZM: 'Eastern Africa',
+  ZW: 'Eastern Africa',
   BW: 'Southern Africa',
   SZ: 'Southern Africa',
   LS: 'Southern Africa',
@@ -151,9 +165,11 @@ const SUBREGIONS: Record<string, string> = {
   EE: 'Northern Europe',
   FI: 'Northern Europe',
   FO: 'Northern Europe',
+  GG: 'Northern Europe',
   IS: 'Northern Europe',
   IE: 'Northern Europe',
   IM: 'Northern Europe',
+  JE: 'Northern Europe',
   LV: 'Northern Europe',
   LT: 'Northern Europe',
   NO: 'Northern Europe',
@@ -176,6 +192,7 @@ const SUBREGIONS: Record<string, string> = {
   RS: 'Southern Europe',
   SI: 'Southern Europe',
   ES: 'Southern Europe',
+  XK: 'Southern Europe',
   AT: 'Western Europe',
   BE: 'Western Europe',
   FR: 'Western Europe',
@@ -194,8 +211,10 @@ const SUBREGIONS: Record<string, string> = {
   NI: 'Central America',
   PA: 'Central America',
   AG: 'Caribbean',
+  AI: 'Caribbean',
   BS: 'Caribbean',
   BB: 'Caribbean',
+  BQ: 'Caribbean',
   CU: 'Caribbean',
   DM: 'Caribbean',
   DO: 'Caribbean',
@@ -203,6 +222,7 @@ const SUBREGIONS: Record<string, string> = {
   GP: 'Caribbean',
   HT: 'Caribbean',
   JM: 'Caribbean',
+  KY: 'Caribbean',
   MQ: 'Caribbean',
   MS: 'Caribbean',
   PR: 'Caribbean',
@@ -218,6 +238,7 @@ const SUBREGIONS: Record<string, string> = {
   AW: 'Caribbean',
   CW: 'Caribbean',
   SX: 'Caribbean',
+  BM: 'Northern America',
   CA: 'Northern America',
   GL: 'Northern America',
   PM: 'Northern America',
@@ -225,11 +246,13 @@ const SUBREGIONS: Record<string, string> = {
   AR: 'South America',
   BO: 'South America',
   BR: 'South America',
+  BV: 'South America',
   CL: 'South America',
   CO: 'South America',
   EC: 'South America',
   FK: 'South America',
   GF: 'South America',
+  GS: 'South America',
   GY: 'South America',
   PY: 'South America',
   PE: 'South America',
@@ -239,6 +262,7 @@ const SUBREGIONS: Record<string, string> = {
   AU: 'Australia and New Zealand',
   CX: 'Australia and New Zealand',
   CC: 'Australia and New Zealand',
+  HM: 'Australia and New Zealand',
   NZ: 'Australia and New Zealand',
   NF: 'Australia and New Zealand',
   FJ: 'Melanesia',
@@ -253,6 +277,7 @@ const SUBREGIONS: Record<string, string> = {
   NR: 'Micronesia',
   MP: 'Micronesia',
   PW: 'Micronesia',
+  UM: 'Micronesia',
   AS: 'Polynesia',
   CK: 'Polynesia',
   PF: 'Polynesia',
@@ -266,76 +291,150 @@ const SUBREGIONS: Record<string, string> = {
   AQ: 'Antarctic',
 };
 
-// Currency names and symbols — limited set for the most common ones
-const CURRENCY_INFO: Record<string, { name: string; symbol: string | null }> = {
-  USD: { name: 'United States Dollar', symbol: '$' },
-  EUR: { name: 'Euro', symbol: '€' },
-  GBP: { name: 'British Pound Sterling', symbol: '£' },
-  JPY: { name: 'Japanese Yen', symbol: '¥' },
-  CNY: { name: 'Chinese Yuan', symbol: '¥' },
-  INR: { name: 'Indian Rupee', symbol: '₹' },
-  AUD: { name: 'Australian Dollar', symbol: 'A$' },
-  CAD: { name: 'Canadian Dollar', symbol: 'CA$' },
-  CHF: { name: 'Swiss Franc', symbol: 'Fr.' },
-  KRW: { name: 'South Korean Won', symbol: '₩' },
-  BRL: { name: 'Brazilian Real', symbol: 'R$' },
-  MXN: { name: 'Mexican Peso', symbol: '$' },
-  SEK: { name: 'Swedish Krona', symbol: 'kr' },
-  NOK: { name: 'Norwegian Krone', symbol: 'kr' },
-  DKK: { name: 'Danish Krone', symbol: 'kr' },
-  NZD: { name: 'New Zealand Dollar', symbol: 'NZ$' },
-  SGD: { name: 'Singapore Dollar', symbol: 'S$' },
-  HKD: { name: 'Hong Kong Dollar', symbol: 'HK$' },
-  RUB: { name: 'Russian Ruble', symbol: '₽' },
-  ZAR: { name: 'South African Rand', symbol: 'R' },
-  TRY: { name: 'Turkish Lira', symbol: '₺' },
-  SAR: { name: 'Saudi Riyal', symbol: 'ر.س' },
-  AED: { name: 'UAE Dirham', symbol: 'د.إ' },
-  THB: { name: 'Thai Baht', symbol: '฿' },
-  MYR: { name: 'Malaysian Ringgit', symbol: 'RM' },
-  IDR: { name: 'Indonesian Rupiah', symbol: 'Rp' },
-  PHP: { name: 'Philippine Peso', symbol: '₱' },
-  VND: { name: 'Vietnamese Dong', symbol: '₫' },
-  EGP: { name: 'Egyptian Pound', symbol: '£' },
-  PLN: { name: 'Polish Zloty', symbol: 'zł' },
-  CZK: { name: 'Czech Koruna', symbol: 'Kč' },
-  HUF: { name: 'Hungarian Forint', symbol: 'Ft' },
-  ILS: { name: 'Israeli New Shekel', symbol: '₪' },
-  PKR: { name: 'Pakistani Rupee', symbol: '₨' },
-  BDT: { name: 'Bangladeshi Taka', symbol: '৳' },
-  NGN: { name: 'Nigerian Naira', symbol: '₦' },
-  KES: { name: 'Kenyan Shilling', symbol: 'KSh' },
-  GHS: { name: 'Ghanaian Cedi', symbol: '₵' },
-  QAR: { name: 'Qatari Riyal', symbol: 'ر.ق' },
-  KWD: { name: 'Kuwaiti Dinar', symbol: 'KD' },
-  COP: { name: 'Colombian Peso', symbol: '$' },
-  ARS: { name: 'Argentine Peso', symbol: '$' },
-  CLP: { name: 'Chilean Peso', symbol: '$' },
-  PEN: { name: 'Peruvian Sol', symbol: 'S/' },
-  UAH: { name: 'Ukrainian Hryvnia', symbol: '₴' },
-  CRC: { name: 'Costa Rican Colón', symbol: '₡' },
-};
+/** Canonical continent-level regions, sorted alphabetically. */
+export const VALID_REGIONS: readonly string[] = [...new Set(Object.values(CONTINENT_NAMES))].sort();
 
-function getCurrencyInfo(code: string): Currency {
-  const info = CURRENCY_INFO[code];
+/** Canonical UN M49 subregions (all 23 values), sorted alphabetically. */
+export const VALID_SUBREGIONS: readonly string[] = [...new Set(Object.values(SUBREGIONS))].sort();
+
+const VALID_REGION_MAP: ReadonlyMap<string, string> = new Map(
+  VALID_REGIONS.map((region) => [region.toLowerCase(), region]),
+);
+
+const VALID_SUBREGION_MAP: ReadonlyMap<string, string> = new Map(
+  VALID_SUBREGIONS.map((subregion) => [subregion.toLowerCase(), subregion]),
+);
+
+const REGION_ALIASES: ReadonlyMap<string, string> = new Map([['antarctica', 'Antarctic']]);
+
+const SUBREGION_ALIASES: ReadonlyMap<string, string> = new Map([
+  ['southeast asia', 'South-Eastern Asia'],
+  ['southeastern asia', 'South-Eastern Asia'],
+  ['north america', 'Northern America'],
+  ['antarctica', 'Antarctic'],
+]);
+
+/** Resolves a region input (case-insensitively, with common aliases) to its canonical name, or null. */
+export function resolveRegion(raw: string): string | null {
+  const lower = raw.trim().toLowerCase();
+  return REGION_ALIASES.get(lower) ?? VALID_REGION_MAP.get(lower) ?? null;
+}
+
+/** Resolves a subregion input (case-insensitively, with common aliases) to its canonical name, or null. */
+export function resolveSubregion(raw: string): string | null {
+  const lower = raw.trim().toLowerCase();
+  return SUBREGION_ALIASES.get(lower) ?? VALID_SUBREGION_MAP.get(lower) ?? null;
+}
+
+/** Unambiguous common English country aliases (folded lowercase → ISO alpha-2). */
+const COUNTRY_ALIASES: ReadonlyMap<string, string> = new Map([
+  ['uk', 'GB'],
+  ['great britain', 'GB'],
+  ['britain', 'GB'],
+  ['america', 'US'],
+  ['united states of america', 'US'],
+  ['usa', 'US'],
+  ['uae', 'AE'],
+  ['drc', 'CD'],
+  ['dr congo', 'CD'],
+  ['congo-kinshasa', 'CD'],
+  ['congo-brazzaville', 'CG'],
+  ['turkey', 'TR'],
+  ['czech republic', 'CZ'],
+  ['holland', 'NL'],
+  ['burma', 'MM'],
+  ['cape verde', 'CV'],
+  ['swaziland', 'SZ'],
+  ['macau', 'MO'],
+  ['dprk', 'KP'],
+  ['republic of korea', 'KR'],
+]);
+
+const KNOWN_CURRENCY_CODES: ReadonlySet<string> = new Set(Object.keys(currencyCatalog));
+
+/** NFD-decomposes text, strips combining marks (`\p{M}`), and lowercases it. */
+function foldText(text: string): string {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
+function isAsciiSpace(unit: number): boolean {
+  return (
+    unit === 0x20 ||
+    unit === 0x09 ||
+    unit === 0x0a ||
+    unit === 0x0d ||
+    unit === 0x0b ||
+    unit === 0x0c
+  );
+}
+
+/** Strips a leading `"the "` prefix (one or more ASCII spaces) from an already-folded string. */
+function stripLeadingThe(folded: string): string {
+  if (!folded.startsWith('the')) return folded;
+  let i = 3;
+  while (i < folded.length && isAsciiSpace(folded.charCodeAt(i))) i++;
+  return i > 3 && i < folded.length ? folded.slice(i) : folded;
+}
+
+function isWordChar(ch: string): boolean {
+  return /[\p{L}\p{N}]/u.test(ch);
+}
+
+/** Linear-time whole-word match of `needle` inside `haystack` (both pre-folded). */
+function matchesWholeWord(haystack: string, needle: string): boolean {
+  if (!needle) return false;
+  let idx = haystack.indexOf(needle);
+  while (idx !== -1) {
+    const beforeChar = idx > 0 ? haystack[idx - 1] : undefined;
+    const end = idx + needle.length;
+    const afterChar = end < haystack.length ? haystack[end] : undefined;
+    const beforeOk = beforeChar === undefined || !isWordChar(beforeChar);
+    const afterOk = afterChar === undefined || !isWordChar(afterChar);
+    if (beforeOk && afterOk) return true;
+    idx = haystack.indexOf(needle, idx + 1);
+  }
+  return false;
+}
+
+function makeCurrencyMatcher(currency: string): (cur: Currency) => boolean {
+  const trimmed = currency.trim();
+  const upper = trimmed.toUpperCase();
+  if (KNOWN_CURRENCY_CODES.has(upper)) {
+    return (cur) => cur.code === upper;
+  }
+  const foldedQuery = foldText(trimmed);
+  return (cur) => matchesWholeWord(foldText(cur.name), foldedQuery);
+}
+
+function getCurrencyInfo(code: TCurrencyCode): Currency {
+  const info = currencyCatalog[code];
+  const symbol = info?.symbol && info.symbol !== code ? info.symbol : null;
   return {
     code,
     name: info?.name ?? code,
-    symbol: info?.symbol ?? null,
+    symbol,
   };
 }
 
 /**
- * ccTLD overrides for the rare countries whose top-level domain diverges from the
- * lowercased ISO 3166-1 alpha-2 code. GB → uk is the only such divergence in the
- * server's 252-country set; the ccTLD is derived here, not sourced (countries-list
- * carries no domain field).
+ * ccTLD overrides for territories whose top-level domain diverges from the lowercased
+ * ISO 3166-1 alpha-2 code or has no delegated entry in the IANA root zone (`null`).
+ * The ccTLD is derived here, not sourced (countries-list carries no domain field).
  */
-const CCTLD_OVERRIDES: Record<string, string> = { GB: 'uk' };
+const CCTLD_OVERRIDES: ReadonlyMap<string, string | null> = new Map([
+  ['GB', 'uk'],
+  ['BL', null],
+  ['BQ', null],
+  ['EH', null],
+  ['MF', null],
+  ['TA', null],
+  ['UM', null],
+  ['XK', null],
+]);
 
-function normalizeCountry(alpha2: string): CountryRecord {
-  const data = getCountryData(alpha2 as 'US');
-  const flag = getEmojiFlag(alpha2 as 'US');
+function normalizeCountry(alpha2: TCountryCode): CountryRecord {
+  const data = getCountryData(alpha2);
+  const flag = getEmojiFlag(alpha2);
   const continentCode = data.continent;
   const region = CONTINENT_NAMES[continentCode] ?? continentCode;
   const subregion = SUBREGIONS[alpha2] ?? null;
@@ -358,6 +457,9 @@ function normalizeCountry(alpha2: string): CountryRecord {
     timezones = [];
   }
 
+  const tldOverride = CCTLD_OVERRIDES.get(alpha2.toUpperCase());
+  const tld = tldOverride === null ? null : `.${tldOverride ?? alpha2.toLowerCase()}`;
+
   return {
     alpha2,
     alpha3: data.iso3 ?? alpha2,
@@ -371,7 +473,7 @@ function normalizeCountry(alpha2: string): CountryRecord {
     languages: langs,
     currencies,
     calling_codes: (data.phone ?? []).map((p) => `+${p}`),
-    tld: `.${CCTLD_OVERRIDES[alpha2.toUpperCase()] ?? alpha2.toLowerCase()}`,
+    tld,
     flag,
     borders: [], // countries-list doesn't include borders
     timezones,
@@ -382,16 +484,21 @@ export class GeoService {
   private readonly byAlpha2: Map<string, CountryRecord> = new Map();
   private readonly byAlpha3: Map<string, string> = new Map();
   private readonly byName: Map<string, string> = new Map();
+  private readonly byFoldedName: Map<string, string> = new Map();
   private readonly all: CountryRecord[] = [];
 
   constructor() {
-    for (const alpha2 of Object.keys(countries)) {
+    const sortedCodes = (Object.keys(countries) as TCountryCode[]).sort();
+    for (const alpha2 of sortedCodes) {
       const record = normalizeCountry(alpha2);
-      this.byAlpha2.set(alpha2.toUpperCase(), record);
-      this.byAlpha3.set(record.alpha3.toUpperCase(), alpha2.toUpperCase());
-      this.byName.set(record.name.toLowerCase(), alpha2.toUpperCase());
+      const upper = alpha2.toUpperCase();
+      this.byAlpha2.set(upper, record);
+      this.byAlpha3.set(record.alpha3.toUpperCase(), upper);
+      this.byName.set(record.name.toLowerCase(), upper);
+      this.byFoldedName.set(foldText(record.name), upper);
       if (record.native_name && record.native_name !== record.name) {
-        this.byName.set(record.native_name.toLowerCase(), alpha2.toUpperCase());
+        this.byName.set(record.native_name.toLowerCase(), upper);
+        this.byFoldedName.set(foldText(record.native_name), upper);
       }
       this.all.push(record);
     }
@@ -407,67 +514,101 @@ export class GeoService {
   }
 
   lookupByName(name: string): CountryRecord | undefined {
-    return this.lookupByNameTracked(name)?.record;
+    const res = this.lookupByNameTracked(name);
+    return res.kind === 'match' ? res.record : undefined;
   }
 
   /**
-   * Name lookup that reports which path resolved the match — exact map hit vs.
-   * the starts-with/contains fuzzy fallback. The tool layer uses `fuzzy` to emit
-   * an enrichment notice so an agent knows whether to normalize the canonical name.
+   * Name lookup ordered before fuzzy fallback:
+   * 1. Exact lowercase `name` / `native_name` (`fuzzy: false`)
+   * 2. NFD diacritic-folded (`\p{M}` stripped) and leading-`"The "`-stripped `name` / `native_name` (`fuzzy: false`)
+   * 3. Unambiguous common English alias table (`fuzzy: false`)
+   * 4. Fuzzy starts-with/contains across folded keys: 1 unique country → `fuzzy: true`; 2+ → `ambiguous`.
    */
-  private lookupByNameTracked(name: string): { record: CountryRecord; fuzzy: boolean } | undefined {
-    // Exact match
-    const exact = this.byName.get(name.toLowerCase());
+  private lookupByNameTracked(name: string): GeoLookupResult {
+    const trimmed = name.trim();
+    if (!trimmed) return { kind: 'not_found' };
+
+    // 1. Exact lowercase match
+    const exact = this.byName.get(trimmed.toLowerCase());
     if (exact) {
       const record = this.byAlpha2.get(exact);
-      return record ? { record, fuzzy: false } : undefined;
+      return record ? { kind: 'match', record, fuzzy: false } : { kind: 'not_found' };
     }
 
-    // Fuzzy: find any country whose name starts with or contains the query
-    const lower = name.toLowerCase();
-    for (const [key, alpha2] of this.byName) {
-      if (key.startsWith(lower) || key.includes(lower)) {
-        const record = this.byAlpha2.get(alpha2);
-        return record ? { record, fuzzy: true } : undefined;
+    // 2. Diacritic-folded / leading-"The "-stripped match, then unambiguous alias table
+    const folded = foldText(trimmed);
+    const stripped = stripLeadingThe(folded);
+    const directCode =
+      this.byFoldedName.get(folded) ??
+      this.byFoldedName.get(stripped) ??
+      COUNTRY_ALIASES.get(folded) ??
+      COUNTRY_ALIASES.get(stripped);
+    if (directCode) {
+      const record = this.byAlpha2.get(directCode);
+      return record ? { kind: 'match', record, fuzzy: false } : { kind: 'not_found' };
+    }
+
+    // 4. Fuzzy fallback across folded keys (unique countries in alpha-2 order)
+    const matchedCodes = new Set<string>();
+    for (const [key, alpha2] of this.byFoldedName) {
+      if (key.includes(stripped)) {
+        matchedCodes.add(alpha2);
       }
     }
-    return;
+    if (matchedCodes.size === 0) return { kind: 'not_found' };
+    if (matchedCodes.size === 1) {
+      const [onlyCode] = matchedCodes;
+      const record = onlyCode ? this.byAlpha2.get(onlyCode) : undefined;
+      return record ? { kind: 'match', record, fuzzy: true } : { kind: 'not_found' };
+    }
+
+    const candidates = [...matchedCodes].sort().flatMap((code) => {
+      const record = this.byAlpha2.get(code);
+      return record ? [{ alpha2: record.alpha2, name: record.name }] : [];
+    });
+    return { kind: 'ambiguous', candidates };
   }
 
   lookup(
     query: string,
     by: 'auto' | 'name' | 'alpha2' | 'alpha3' | 'numeric',
     ctx: Context,
-  ): { record: CountryRecord; fuzzy: boolean } | 'numeric_unsupported' | undefined {
+  ): GeoLookupResult {
     ctx.log.debug('Geo lookup', { query, by });
 
     if (by === 'numeric') {
-      return 'numeric_unsupported';
+      return { kind: 'numeric_unsupported' };
     }
 
-    // Code lookups (alpha2/alpha3) are always exact; only the name path can be fuzzy.
+    const trimmed = query.trim();
+    if (!trimmed) {
+      return { kind: 'not_found' };
+    }
+
+    // Code lookups (alpha2/alpha3) are always strict ISO 3166-1 lookups.
     if (by === 'alpha2') {
-      const record = this.lookupByAlpha2(query);
-      return record ? { record, fuzzy: false } : undefined;
+      const record = this.lookupByAlpha2(trimmed);
+      return record ? { kind: 'match', record, fuzzy: false } : { kind: 'not_found' };
     }
     if (by === 'alpha3') {
-      const record = this.lookupByAlpha3(query);
-      return record ? { record, fuzzy: false } : undefined;
+      const record = this.lookupByAlpha3(trimmed);
+      return record ? { kind: 'match', record, fuzzy: false } : { kind: 'not_found' };
     }
     if (by === 'name') {
-      return this.lookupByNameTracked(query);
+      return this.lookupByNameTracked(trimmed);
     }
 
-    // auto: try alpha2, alpha3 (exact), then name (may be fuzzy)
-    if (query.length === 2) {
-      const record = this.lookupByAlpha2(query);
-      if (record) return { record, fuzzy: false };
+    // auto: try strict alpha2, strict alpha3, then name (exact → folded → alias → fuzzy)
+    if (trimmed.length === 2) {
+      const record = this.lookupByAlpha2(trimmed);
+      if (record) return { kind: 'match', record, fuzzy: false };
     }
-    if (query.length === 3) {
-      const record = this.lookupByAlpha3(query);
-      if (record) return { record, fuzzy: false };
+    if (trimmed.length === 3) {
+      const record = this.lookupByAlpha3(trimmed);
+      if (record) return { kind: 'match', record, fuzzy: false };
     }
-    return this.lookupByNameTracked(query);
+    return this.lookupByNameTracked(trimmed);
   }
 
   search(
@@ -477,23 +618,36 @@ export class GeoService {
       subregion?: string;
       language?: string;
       currency?: string;
+      offset?: number;
       limit?: number;
     },
     ctx: Context,
   ): { results: CountrySummary[]; total_matches: number } {
-    const { keyword, region, subregion, language, currency, limit = 20 } = opts;
+    const { keyword, region, subregion, language, currency, offset = 0, limit = 20 } = opts;
 
-    if (!keyword && !region && !subregion && !language && !currency) {
+    const keyLower = keyword?.trim().toLowerCase() || undefined;
+    const regionTrimmed = region?.trim() || undefined;
+    const subregionTrimmed = subregion?.trim() || undefined;
+    const langQuery = language?.trim().toLowerCase() || undefined;
+    const currencyTrimmed = currency?.trim() || undefined;
+
+    if (!keyLower && !regionTrimmed && !subregionTrimmed && !langQuery && !currencyTrimmed) {
       return { results: [], total_matches: 0 };
     }
 
     ctx.log.debug('Geo search', opts);
 
-    const keyLower = keyword?.toLowerCase();
-    const regionLower = region?.toLowerCase();
-    const subregionLower = subregion?.toLowerCase();
-    const langQuery = language?.toLowerCase();
-    const currQuery = currency?.toUpperCase();
+    const canonicalRegion = regionTrimmed ? resolveRegion(regionTrimmed) : undefined;
+    if (regionTrimmed && canonicalRegion === null) {
+      return { results: [], total_matches: 0 };
+    }
+
+    const canonicalSubregion = subregionTrimmed ? resolveSubregion(subregionTrimmed) : undefined;
+    if (subregionTrimmed && canonicalSubregion === null) {
+      return { results: [], total_matches: 0 };
+    }
+
+    const currencyMatcher = currencyTrimmed ? makeCurrencyMatcher(currencyTrimmed) : undefined;
 
     const matched = this.all.filter((c) => {
       if (keyLower) {
@@ -503,30 +657,27 @@ export class GeoService {
         const inSubregion = c.subregion?.toLowerCase().includes(keyLower);
         if (!inName && !inNative && !inCapital && !inSubregion) return false;
       }
-      if (regionLower && !c.region.toLowerCase().includes(regionLower)) return false;
-      if (subregionLower && c.subregion?.toLowerCase() !== subregionLower) return false;
+      if (canonicalRegion && c.region !== canonicalRegion) return false;
+      if (canonicalSubregion && c.subregion !== canonicalSubregion) return false;
       if (langQuery) {
         const hasLang = c.languages.some(
           (l) => l.code.toLowerCase() === langQuery || l.name.toLowerCase() === langQuery,
         );
         if (!hasLang) return false;
       }
-      if (currQuery) {
-        const hasCurr = c.currencies.some(
-          (cur) => cur.code === currQuery || cur.name.toUpperCase().includes(currQuery),
-        );
-        if (!hasCurr) return false;
-      }
+      if (currencyMatcher && !c.currencies.some(currencyMatcher)) return false;
       return true;
     });
 
     const total_matches = matched.length;
-    const results = matched.slice(0, Math.min(limit, 100)).map((c) => {
+    const safeOffset = Math.max(0, offset);
+    const safeLimit = Math.min(Math.max(1, limit), MAX_GEO_SEARCH_LIMIT);
+    const results = matched.slice(safeOffset, safeOffset + safeLimit).map((c) => {
       // When filtering by currency, show the matched currency code rather than always the primary.
       let currency_code = c.currencies[0]?.code ?? null;
-      if (currQuery) {
-        const matched_currency = c.currencies.find((cur) => cur.code === currQuery);
-        if (matched_currency) currency_code = matched_currency.code;
+      if (currencyMatcher) {
+        const matchedCurrency = c.currencies.find(currencyMatcher);
+        if (matchedCurrency) currency_code = matchedCurrency.code;
       }
       return {
         alpha2: c.alpha2,
