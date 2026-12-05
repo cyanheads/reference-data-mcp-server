@@ -9,7 +9,7 @@ import convert from 'convert-units';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { refUnitConvert } from '@/mcp-server/tools/definitions/ref-unit-convert.tool.js';
 import { initUnitsService } from '@/services/units/units-service.js';
-import { expectText } from '../test-helpers.js';
+import { expectAllText, expectText } from '../test-helpers.js';
 
 beforeAll(() => {
   initUnitsService();
@@ -259,7 +259,7 @@ describe('refUnitConvert', () => {
     });
   });
 
-  it.each(['MPH', 'Mph', 'KPH', 'kmh', 'knots', 'constructor', '__proto__', 'toString'])(
+  it.each(['MPH', 'Mph', 'KPH', 'kmh', 'constructor', '__proto__', 'toString'])(
     'rejects %j as unknown_unit',
     (unit) => {
       expect(thrownBy({ value: 1, from: unit, to: 'km/h' })).toMatchObject({
@@ -433,6 +433,410 @@ describe('refUnitConvert', () => {
       expect(thrownBy({ value: -1e308, from: 'C', to: 'F' })).toMatchObject({
         data: { reason: 'below_absolute_zero' },
       });
+    });
+  });
+
+  describe('library conventions characterization', () => {
+    it.each([
+      [500, 'GB', 'TB', 0.48828125, 'digital'],
+      [1, 'KB', 'B', 1024, 'digital'],
+      [1, 'month', 'd', 30.4375, 'time'],
+      [1, 'year', 'd', 365.25, 'time'],
+      [1, 'mu', 's', 1e-6, 'time'],
+      [1, 'gal', 'l', 3.7854117954011186, 'volume'],
+    ])('preserves convert-units %d %s → %s (%d)', async (value, from, to, expected, measure) => {
+      const result = await runToolContract(refUnitConvert, { value, from, to });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        value,
+        from_unit: from,
+        to_unit: to,
+        measure,
+      });
+      expect((result.structuredContent as { result: number }).result).toBeCloseTo(expected, 10);
+      expect(result.structuredContent).not.toHaveProperty('notice');
+    });
+
+    it.each(['cup', 'bar', 'torr', 'week', 'month', 'year', 'knot', 'glas', 'kanna'])(
+      'keeps exact library abbreviation %s without emitting a notice',
+      async (unit) => {
+        const result = await runToolContract(refUnitConvert, { value: 2, from: unit, to: unit });
+        expect(result.isError).toBeFalsy();
+        expect(result.structuredContent).toMatchObject({
+          value: 2,
+          from_unit: unit,
+          to_unit: unit,
+          result: 2,
+        });
+        expect(result.structuredContent).not.toHaveProperty('notice');
+      },
+    );
+  });
+
+  describe('IEC aliases and full unit description (#68)', () => {
+    it.each([
+      ['KiB', 'B', 1, 1024, '1024.00'],
+      ['MiB', 'KiB', 1, 1024, '1024.00'],
+      ['GiB', 'MiB', 1, 1024, '1024.00'],
+      ['TiB', 'GiB', 1, 1024, '1024.00'],
+      ['GiB', 'GB', 5, 5, '5.0000'],
+    ])(
+      'converts %s → %s identically to binary KB–TB with caller spelling echoed and no notice',
+      async (from, to, value, expected, rounded) => {
+        const result = await runToolContract(refUnitConvert, { value, from, to });
+        expect(result.isError).toBeFalsy();
+        expect(result.structuredContent).toEqual({
+          value,
+          from_unit: from,
+          to_unit: to,
+          result: expected,
+          result_precision: rounded,
+          measure: 'digital',
+        });
+        expect(expectText(result.content)).toBe(
+          `**${value} ${from}** = **${rounded} ${to}**\nFull precision: ${expected}\nMeasure: digital`,
+        );
+      },
+    );
+
+    it.each(['kib', 'KIB', 'mib', 'gib', 'tib'])(
+      'rejects %j as case-sensitive unknown_unit',
+      (unit) => {
+        expect(thrownBy({ value: 1, from: unit, to: 'B' })).toMatchObject({
+          data: { reason: 'unknown_unit' },
+        });
+      },
+    );
+
+    it('lists every convert-units unit, alias, and custom unit in description without nested parens', () => {
+      const supports = refUnitConvert.description
+        .split('Supports: ')[1]!
+        .split('. Incompatible')[0]!;
+      // Verify no nested parentheses inside any measure group
+      let depth = 0;
+      for (const ch of supports) {
+        if (ch === '(') depth++;
+        else if (ch === ')') depth--;
+        expect(depth, 'nested or unbalanced parens in Supports clause').toBeGreaterThanOrEqual(0);
+        expect(depth, 'nested parens in Supports clause').toBeLessThanOrEqual(1);
+      }
+      expect(depth).toBe(0);
+
+      const lists = describedUnitLists();
+      const described = new Set([...lists.values()].flat());
+      const expectedAliases = ['mph', 'mi/h', 'kph', 'KiB', 'MiB', 'GiB', 'TiB'];
+      const expectedCustom = ['atm', 'mmHg', 'cal', 'kcal', 'BTU', 'eV', 'hp', 'st', 'gal-imp'];
+      for (const unit of [...convert().possibilities(), ...expectedAliases, ...expectedCustom]) {
+        expect(described.has(unit), `missing from tool description: ${unit}`).toBe(true);
+      }
+
+      expect(refUnitConvert.description).toContain('1 KB = 1024 B');
+      expect(refUnitConvert.description).toContain('US customary');
+      expect(refUnitConvert.description).toContain('30.4375 d');
+      expect(refUnitConvert.description).toContain('365.25 d');
+      expect(refUnitConvert.description).toContain('mu = microsecond');
+    });
+  });
+
+  describe('custom units (#69)', () => {
+    it.each([
+      [1, 'atm', 'torr', 760, 'pressure'],
+      [1, 'atm', 'Pa', 101325, 'pressure'],
+      [101325, 'Pa', 'atm', 1, 'pressure'],
+      [1, 'mmHg', 'Pa', 133.322387415, 'pressure'],
+      [1, 'mmHg', 'torr', 1.0000001424663214, 'pressure'],
+      [1, 'cal', 'J', 4.184, 'energy'],
+      [1, 'kcal', 'cal', 1000, 'energy'],
+      [1, 'kcal', 'J', 4184, 'energy'],
+      [1, 'BTU', 'J', 1055.05585262, 'energy'],
+      [1055.05585262, 'J', 'BTU', 1, 'energy'],
+      [1, 'eV', 'J', 1.602176634e-19, 'energy'],
+      [1.602176634e-19, 'J', 'eV', 1, 'energy'],
+      [1, 'hp', 'W', 745.6998715822702, 'power'],
+      [745.6998715822702, 'W', 'hp', 1, 'power'],
+      [1, 'st', 'lb', 14, 'mass'],
+      [1, 'st', 'kg', 6.350288, 'mass'],
+      [1, 'gal-imp', 'l', 4.54609, 'volume'],
+      [4.54609, 'l', 'gal-imp', 1, 'volume'],
+      [1, 'gal-imp', 'gal', 1.2009499218877657, 'volume'],
+    ])(
+      'converts %d %s → %s accurately on both surfaces with no notice',
+      async (value, from, to, expected, measure) => {
+        const result = await runToolContract(refUnitConvert, { value, from, to });
+        expect(result.isError).toBeFalsy();
+        const sc = result.structuredContent as {
+          value: number;
+          from_unit: string;
+          to_unit: string;
+          result: number;
+          result_precision: string;
+          measure: string;
+        };
+        expect(sc).toMatchObject({ value, from_unit: from, to_unit: to, measure });
+        expect(sc).not.toHaveProperty('notice');
+        expect(sc.result).toBeCloseTo(expected, 9);
+        const text = expectText(result.content);
+        expect(text).toContain(`**${value} ${from}** = **${sc.result_precision} ${to}**`);
+        expect(text).toContain(`Measure: ${measure}`);
+      },
+    );
+
+    it.each([
+      ['atm', 'kg', 'pressure', 'mass'],
+      ['st', 'l', 'mass', 'volume'],
+      ['hp', 'J', 'power', 'energy'],
+      ['gal-imp', 'm', 'volume', 'length'],
+    ])(
+      'fails cross-measure %s → %s with incompatible_units naming both measures',
+      (from, to, fromMeasure, toMeasure) => {
+        expect(thrownBy({ value: 1, from, to })).toMatchObject({
+          code: JsonRpcErrorCode.ValidationError,
+          data: { reason: 'incompatible_units' },
+          message: expect.stringContaining(
+            `Cannot convert "${from}" (${fromMeasure}) to "${to}" (${toMeasure})`,
+          ),
+        });
+      },
+    );
+
+    it.each([
+      [1e308, 'atm', 'atm', 1e308],
+      [1e-310, 'eV', 'eV', 1e-310],
+      [1e308, 'atm', 'bar', 1.01325e308],
+      [-1e308, 'atm', 'bar', -1.01325e308],
+      [1e308, 'bar', 'atm', 9.869232667160129e307],
+      [1e308, 'cal', 'kcal', 1e305],
+    ])('preserves extreme finite conversion %d %s → %s', async (value, from, to, expected) => {
+      const result = await runToolContract(refUnitConvert, { value, from, to });
+      expect(result.isError).toBeFalsy();
+      expect((result.structuredContent as { result: number }).result).toBe(expected);
+    });
+
+    it.each([
+      [1e308, 'J', 'eV'],
+      [1e308, 'kcal', 'cal'],
+      [-1e308, 'kcal', 'cal'],
+    ])('fails %d %s → %s with result_out_of_range', (value, from, to) => {
+      expect(thrownBy({ value, from, to })).toMatchObject({
+        code: JsonRpcErrorCode.ValidationError,
+        data: { reason: 'result_out_of_range' },
+      });
+    });
+
+    it('still rejects below-absolute-zero identity temperature (-500 F → F)', () => {
+      expect(thrownBy({ value: -500, from: 'F', to: 'F' })).toMatchObject({
+        data: { reason: 'below_absolute_zero' },
+      });
+    });
+
+    it('has zero symbol collisions with convert-units or UNIT_ALIASES', () => {
+      const libraryUnits = convert().possibilities();
+      const aliases = ['mph', 'mi/h', 'kph', 'KiB', 'MiB', 'GiB', 'TiB'];
+      const customUnits = ['atm', 'mmHg', 'cal', 'kcal', 'BTU', 'eV', 'hp', 'st', 'gal-imp'];
+      for (const unit of customUnits) {
+        expect(libraryUnits).not.toContain(unit);
+        expect(aliases).not.toContain(unit);
+      }
+      for (const alias of aliases) {
+        expect(libraryUnits).not.toContain(alias);
+      }
+    });
+
+    it.each(['ATM', 'mmhg', 'CAL', 'btu', 'ev', 'HP', 'ST', 'GAL-IMP'])(
+      'rejects wrong-case custom abbreviation %j as unknown_unit',
+      (unit) => {
+        expect(thrownBy({ value: 1, from: unit, to: 'Pa' })).toMatchObject({
+          data: { reason: 'unknown_unit' },
+        });
+      },
+    );
+
+    it('documents custom unit variant glosses in description', () => {
+      expect(refUnitConvert.description).toContain('thermochemical');
+      expect(refUnitConvert.description).toContain('IT BTU');
+      expect(refUnitConvert.description).toContain('mechanical horsepower');
+      expect(refUnitConvert.description).toContain('conventional 0 °C');
+    });
+  });
+
+  describe('full unit name resolution (#59)', () => {
+    it('resolves fahrenheit → celsius, echoes caller spellings, and emits one combined notice on both surfaces', async () => {
+      const result = await runToolContract(refUnitConvert, {
+        value: 72,
+        from: 'fahrenheit',
+        to: 'celsius',
+      });
+      expect(result.isError).toBeFalsy();
+      const sc = result.structuredContent as {
+        value: number;
+        from_unit: string;
+        to_unit: string;
+        result: number;
+        result_precision: string;
+        measure: string;
+        notice?: string;
+      };
+      expect(sc.value).toBe(72);
+      expect(sc.from_unit).toBe('fahrenheit');
+      expect(sc.to_unit).toBe('celsius');
+      expect(sc.measure).toBe('temperature');
+      expect(sc.result).toBeCloseTo(22.22222222222222, 10);
+      expect(sc.notice).toContain("'fahrenheit' → F");
+      expect(sc.notice).toContain("'celsius' → C");
+      const text = expectAllText(result.content);
+      expect(text).toContain('**72 fahrenheit** = **22.2222 celsius**');
+      expect(text).toContain(`> ${sc.notice}`);
+    });
+
+    it('emits notice naming only the full-name side when one side is an abbreviation', async () => {
+      const result = await runToolContract(refUnitConvert, {
+        value: 1,
+        from: 'kilometers',
+        to: 'mi',
+      });
+      expect(result.isError).toBeFalsy();
+      const sc = result.structuredContent as {
+        notice?: string;
+        from_unit: string;
+        to_unit: string;
+      };
+      expect(sc.from_unit).toBe('kilometers');
+      expect(sc.to_unit).toBe('mi');
+      expect(sc.notice).toContain("'kilometers' → km");
+      expect(sc.notice).not.toContain('→ mi');
+      expect(expectAllText(result.content)).toContain(`> ${sc.notice}`);
+    });
+
+    it('deduplicates notice entry when both sides pass the identical full name', async () => {
+      const result = await runToolContract(refUnitConvert, {
+        value: 100,
+        from: 'fahrenheit',
+        to: 'fahrenheit',
+      });
+      expect(result.isError).toBeFalsy();
+      const sc = result.structuredContent as { result: number; notice?: string };
+      expect(sc.result).toBe(100);
+      expect(sc.notice?.match(/'fahrenheit' → F/g)).toHaveLength(1);
+    });
+
+    it.each([
+      ['liters', 'l', 'volume', 1],
+      ['litres', 'l', 'volume', 1],
+      ['milliliters', 'ml', 'volume', 1],
+      ['gallons', 'gal', 'volume', 1],
+      ['square meters', 'm2', 'area', 1],
+      ['square metres', 'm2', 'area', 1],
+      ['Kilometers', 'km', 'length', 1],
+      ['kilometers per hour', 'km/h', 'speed', 1],
+      ['degrees Celsius', 'C', 'temperature', 1],
+      ['degree Kelvin', 'K', 'temperature', 1],
+      ['Rankine', 'R', 'temperature', 1],
+      ['tonnes', 'mt', 'mass', 1],
+      ['tonne', 'mt', 'mass', 1],
+      ['tons', 't', 'mass', 1],
+      ['ton', 't', 'mass', 1],
+      ['knots', 'knot', 'speed', 1],
+      ['degree per second', 'deg/s', 'frequency', 1],
+      ['atmospheres', 'atm', 'pressure', 1],
+      ['millimeters of mercury', 'mmHg', 'pressure', 1],
+      ['millimetres of mercury', 'mmHg', 'pressure', 1],
+      ['calories', 'cal', 'energy', 1],
+      ['kilocalories', 'kcal', 'energy', 1],
+      ['British thermal units', 'BTU', 'energy', 1],
+      ['electronvolts', 'eV', 'energy', 1],
+      ['horsepower', 'hp', 'power', 1],
+      ['stones', 'st', 'mass', 1],
+      ['imperial gallons', 'gal-imp', 'volume', 1],
+    ])(
+      'resolves full name %j → %s (%s) with a notice',
+      async (fullName, canonical, measure, expected) => {
+        const result = await runToolContract(refUnitConvert, {
+          value: 1,
+          from: fullName,
+          to: canonical,
+        });
+        expect(result.isError).toBeFalsy();
+        const sc = result.structuredContent as {
+          from_unit: string;
+          to_unit: string;
+          result: number;
+          measure: string;
+          notice?: string;
+        };
+        expect(sc).toMatchObject({
+          from_unit: fullName,
+          to_unit: canonical,
+          result: expected,
+          measure,
+        });
+        expect(sc.notice).toContain(`'${fullName}' → ${canonical}`);
+        expect(expectAllText(result.content)).toContain(`> ${sc.notice}`);
+      },
+    );
+
+    it.each([
+      'centimeter',
+      'centimeters',
+      'centimetre',
+      'centimetres',
+      'matsked',
+      'matskedar',
+      'per second',
+    ])('rejects ambiguous or unstripped name %j as unknown_unit', (unit) => {
+      expect(thrownBy({ value: 1, from: unit, to: 'm' })).toMatchObject({
+        code: JsonRpcErrorCode.ValidationError,
+        data: { reason: 'unknown_unit' },
+      });
+    });
+
+    it('rejects incompatible full-name measures and below-absolute-zero full-name temperatures', () => {
+      expect(thrownBy({ value: 1, from: 'kilometers', to: 'kilograms' })).toMatchObject({
+        data: { reason: 'incompatible_units' },
+        message: expect.stringContaining(
+          'Cannot convert "kilometers" (length) to "kilograms" (mass)',
+        ),
+      });
+      expect(thrownBy({ value: -500, from: 'fahrenheit', to: 'celsius' })).toMatchObject({
+        data: { reason: 'below_absolute_zero' },
+      });
+    });
+
+    it('keeps inputSchema keys unchanged', () => {
+      expect(Object.keys(refUnitConvert.input.shape)).toEqual(['value', 'from', 'to']);
+    });
+  });
+
+  describe('inputAliases (#58)', () => {
+    const canonicalInput = { value: 100, from: 'km', to: 'mi' };
+    const callRaw = (args: Record<string, unknown>) =>
+      runToolContract(
+        refUnitConvert,
+        args as Parameters<typeof runToolContract<typeof refUnitConvert>>[1],
+      );
+
+    it.each([
+      ['from_unit', { value: 100, from_unit: 'km', to: 'mi' }],
+      ['to_unit', { value: 100, from: 'km', to_unit: 'mi' }],
+      ['from_unit + to_unit', { value: 100, from_unit: 'km', to_unit: 'mi' }],
+    ])('resolves %s identically to canonical keys via runToolContract', async (_label, aliased) => {
+      const canonical = await runToolContract(refUnitConvert, canonicalInput);
+      const result = await callRaw(aliased);
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(canonical.structuredContent);
+      expect(expectAllText(result.content)).toBe(expectAllText(canonical.content));
+    });
+
+    it.each([
+      ['from + from_unit', { value: 100, from: 'km', from_unit: 'km', to: 'mi' }],
+      ['to + to_unit', { value: 100, from: 'km', to: 'mi', to_unit: 'mi' }],
+    ])('rejects alias + canonical collision (%s)', async (_label, colliding) => {
+      const result = await callRaw(colliding);
+      expect(result.isError).toBe(true);
+      expect(expectAllText(result.content)).toContain('is an alias of');
+    });
+
+    it('keeps advertised inputSchema keys unchanged', () => {
+      expect(Object.keys(refUnitConvert.input.shape)).toEqual(['value', 'from', 'to']);
     });
   });
 });
