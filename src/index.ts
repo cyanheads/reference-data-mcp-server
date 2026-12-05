@@ -74,6 +74,7 @@ await createApp({
   // Public hosted-catalog server — serve full inventory without auth gate.
   // landing.requireAuth defaults to true when MCP_AUTH_MODE is jwt/oauth (0.9.13).
   landing: { requireAuth: false },
+  usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
 
   setup() {
     // Initialize order matters: timezone service must init before geo (geo uses it for country→tz mapping)
