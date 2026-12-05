@@ -13,7 +13,7 @@
 
 <div align="center">
 
-[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/reference-data-mcp-server/releases/latest/download/reference-data-mcp-server.mcpb) [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=reference-data-mcp-server&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjeWFuaGVhZHMvcmVmZXJlbmNlLWRhdGEtbWNwLXNlcnZlciJdfQ==) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22reference-data-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Freference-data-mcp-server%22%5D%7D)
+[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/reference-data-mcp-server/releases/latest/download/reference-data-mcp-server.mcpb) [![Install in Codex](https://img.shields.io/badge/Install_in-Codex-000000?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTIyLjI4MTkgOS44MjExYTUuOTg0NyA1Ljk4NDcgMCAwIDAtLjUxNTctNC45MTA4IDYuMDQ2MiA2LjA0NjIgMCAwIDAtNi41MDk4LTIuOUE2LjA2NTEgNi4wNjUxIDAgMCAwIDQuOTgwNyA0LjE4MThhNS45ODQ3IDUuOTg0NyAwIDAgMC0zLjk5NzcgMi45IDYuMDQ2MiA2LjA0NjIgMCAwIDAgLjc0MjcgNy4wOTY2IDUuOTggNS45OCAwIDAgMCAuNTExIDQuOTEwNyA2LjA1MSA2LjA1MSAwIDAgMCA2LjUxNDYgMi45MDAxQTUuOTg0NyA1Ljk4NDcgMCAwIDAgMTMuMjU5OSAyNGE2LjA1NTcgNi4wNTU3IDAgMCAwIDUuNzcxOC00LjIwNTggNS45ODk0IDUuOTg5NCAwIDAgMCAzLjk5NzctMi45MDAxIDYuMDU1NyA2LjA1NTcgMCAwIDAtLjc0NzUtNy4wNzI5em0tOS4wMjIgMTIuNjA4MWE0LjQ3NTUgNC40NzU1IDAgMCAxLTIuODc2NC0xLjA0MDhsLjE0MTktLjA4MDQgNC43NzgzLTIuNzU4MmEuNzk0OC43OTQ4IDAgMCAwIC4zOTI3LS42ODEzdi02LjczNjlsMi4wMiAxLjE2ODZhLjA3MS4wNzEgMCAwIDEgLjAzOC4wNTJ2NS41ODI2YTQuNTA0IDQuNTA0IDAgMCAxLTQuNDk0NSA0LjQ5NDR6bS05LjY2MDctNC4xMjU0YTQuNDcwOCA0LjQ3MDggMCAwIDEtLjUzNDYtMy4wMTM3bC4xNDIuMDg1MiA0Ljc4MyAyLjc1ODJhLjc3MTIuNzcxMiAwIDAgMCAuNzgwNiAwbDUuODQyOC0zLjM2ODV2Mi4zMzI0YS4wODA0LjA4MDQgMCAwIDEtLjAzMzIuMDYxNUw5Ljc0IDE5Ljk1MDJhNC40OTkyIDQuNDk5MiAwIDAgMS02LjE0MDgtMS42NDY0ek0yLjM0MDggNy44OTU2YTQuNDg1IDQuNDg1IDAgMCAxIDIuMzY1NS0xLjk3MjhWMTEuNmEuNzY2NC43NjY0IDAgMCAwIC4zODc5LjY3NjVsNS44MTQ0IDMuMzU0My0yLjAyMDEgMS4xNjg1YS4wNzU3LjA3NTcgMCAwIDEtLjA3MSAwbC00LjgzMDMtMi43ODY1QTQuNTA0IDQuNTA0IDAgMCAxIDIuMzQwOCA3Ljg3MnptMTYuNTk2MyAzLjg1NThMMTMuMTAzOCA4LjM2NCAxNS4xMTkyIDcuMmEuMDc1Ny4wNzU3IDAgMCAxIC4wNzEgMGw0LjgzMDMgMi43OTEzYTQuNDk0NCA0LjQ5NDQgMCAwIDEtLjY3NjUgOC4xMDQydi01LjY3NzJhLjc5Ljc5IDAgMCAwLS40MDctLjY2N3ptMi4wMTA3LTMuMDIzMWwtLjE0Mi0uMDg1Mi00Ljc3MzUtMi43ODE4YS43NzU5Ljc3NTkgMCAwIDAtLjc4NTQgMEw5LjQwOSA5LjIyOTdWNi44OTc0YS4wNjYyLjA2NjIgMCAwIDEgLjAyODQtLjA2MTVsNC44MzAzLTIuNzg2NmE0LjQ5OTIgNC40OTkyIDAgMCAxIDYuNjgwMiA0LjY2ek04LjMwNjUgMTIuODYzbC0yLjAyLTEuMTYzOGEuMDgwNC4wODA0IDAgMCAxLS4wMzgtLjA1NjdWNi4wNzQyYTQuNDk5MiA0LjQ5OTIgMCAwIDEgNy4zNzU3LTMuNDUzN2wtLjE0Mi4wODA1TDguNzA0IDUuNDU5YS43OTQ4Ljc5NDggMCAwIDAtLjM5MjcuNjgxM3ptMS4wOTc2LTIuMzY1NGwyLjYwMi0xLjQ5OTggMi42MDY5IDEuNDk5OHYyLjk5OTRsLTIuNTk3NCAxLjQ5OTctMi42MDY3LTEuNDk5N1oiLz48L3N2Zz4%3D)](https://developers.openai.com/codex/mcp) [![Install in GitHub Copilot](https://img.shields.io/badge/Install_in-GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22reference-data-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Freference-data-mcp-server%22%5D%7D)
 
 [![Framework](https://img.shields.io/badge/Built%20on-@cyanheads/mcp--ts--core-67E8F9?style=flat-square)](https://www.npmjs.com/package/@cyanheads/mcp-ts-core)
 
@@ -68,146 +68,137 @@ The [reference-data guide](./skills/reference-data-guide/SKILL.md) is included i
 
 ### `ref_geo_lookup` <sub>tool</sub>
 
-- Accepts fuzzy name matching ("Brasil" resolves to "Brazil"); a fuzzy hit adds an enrichment notice naming the canonical result
-- Lookup modes: `auto` (alpha2 → alpha3 → name), `name`, `alpha2`, `alpha3`; numeric ISO codes are not supported
-- Returns capital, region/subregion, languages, currencies, calling codes, TLD, flag emoji, and IANA timezone IDs
+- Lookup modes: `auto` (alpha2 → alpha3 → name/alias/fuzzy), `name`, `alpha2`, `alpha3`; numeric ISO codes are not supported
+- Trims input, folds diacritics, strips leading `"The "`, and resolves 20 common English aliases (e.g., `"UK"`, `"USA"`, `"UAE"`, `"Turkey"`, `"Holland"`); single-match fuzzy hits add an enrichment notice naming the canonical result, while multi-match fuzzy queries (e.g., `"Korea"`, `"Congo"`) return `ambiguous_match` with candidate codes
+- Returns capital, region/subregion, languages, currencies (160 ISO 4217 currency names and symbols from `countries-list/currencies`), calling codes, TLD (`null` for 7 undelegated territories: `BL`, `BQ`, `EH`, `MF`, `TA`, `UM`, `XK`), flag emoji, IANA timezone IDs, and `dataset_version`
 
 ---
 
 ### `ref_geo_search` <sub>tool</sub>
 
-- At least one filter required (`no_filters` error otherwise): keyword (name, native name, capital, subregion), region, subregion, language (ISO 639-1 code or name), or currency (ISO 4217 code or name)
-- Limit 1–100 (default 20); `truncated` flag and `totalMatches` count when results are cut off
-- Empty result set returns a notice echoing the applied filters
+- At least one filter required (`no_filters` error otherwise): `keyword` (name, native name, capital, subregion), `region` (also accepts `"Antarctica"`), `subregion` (23 UN M49 subregions covering all 252 countries, e.g., `"South-Eastern Asia"`; aliases `"Southeast Asia"`, `"Southeastern Asia"`, `"North America"`, `"Antarctica"`), `language` (ISO 639-1 code or name), or `currency` (known ISO 4217 code first, then whole-word currency name)
+- Results ordered by ISO alpha-2 code; supports `offset` + `nextOffset` paging with `limit` default 20 (`limit > 100` clamped to 100 with a notice), `truncated`, `totalMatches`, and `dataset_version`
+- Empty result sets return a notice echoing applied filters and listing valid regions or subregions when unrecognized
 
 ---
 
 ### `ref_timezone_lookup` <sub>tool</sub>
 
-- Lookup modes: `auto` (two-letter country code, then IANA ID, city name, and location name), `iana` (the same matching without the country-code step), `country` (ISO alpha-2 code only)
-- Use a whole city or IANA location name, such as `Melbourne`, `New York`, or `St Lucia`. A shared city name returns every matching zone. Exact spelling distinguishes `San Jose` from `San José`.
-- Country-code queries return every timezone observed in that country
-- Optional `at` (ISO 8601) evaluates DST state at a specific moment instead of now; malformed values raise `invalid_at`
-- Returns current/standard UTC offsets, DST status and abbreviations, major cities, and country codes
+- Lookup modes: `auto` (two-letter country code → IANA ID, city, and location name), `iana` (skips the country-code step), `country` (ISO alpha-2 code only); country codes and shared city names return every matching zone
+- Matches whole city or IANA location names against `@vvo/tzdb` plus a bundled GeoNames fallback dataset (6,242 cities at population ≥ 100,000 and 13 verified English exonyms across 262 IANA zones and 171 countries); exact spelling takes precedence over accent-folded matches
+- Optional `at` (strict ISO 8601 date or datetime; offset-free values evaluated as UTC) evaluates DST state at that instant (`invalid_at` on malformed or out-of-range inputs); returns offsets, DST status/abbreviations, major cities, country codes, `evaluated_at`, and `dataset_version`
 
 ---
 
 ### `ref_timezone_convert` <sub>tool</sub>
 
-- `datetime` must be a local ISO 8601 string without an offset (regex-enforced, e.g. `2026-05-24T15:30:00`); `from_tz`/`to_tz` accept full IANA IDs or unambiguous city names
-- Out-of-range calendar dates and spring-forward DST gaps return `invalid_datetime`. Ambiguous city names return `invalid_timezone` with candidate IDs. Use an explicit ID for conversion.
-- Returns source and target local datetimes with their respective UTC offsets, plus the UTC equivalent
+- `datetime` is a local ISO 8601 string without offset (`YYYY-MM-DDTHH:MM:SS`); `from_tz`/`to_tz` accept full IANA IDs or unambiguous city names; `inputAliases` accept `time`/`local_time`, `source_tz`/`source_timezone`/`from_timezone`, and `target_tz`/`target_timezone`/`to_timezone`
+- Fall-back repeated hours default to `occurrence: "earlier"` in all zones and emit an enrichment `notice` naming both offsets and UTC instants; pass `occurrence: "later"` to select the second occurrence
+- Out-of-range calendar dates and spring-forward DST gaps return `invalid_datetime`; ambiguous city names return `invalid_timezone` with `candidates`, `candidate_details`, and country-labeled `(CC)` recovery hints; returns source/target datetimes and offsets, `utc_equivalent`, and `dataset_version`
 
 ---
 
 ### `ref_element_lookup` <sub>tool</sub>
 
-- Lookup modes: `auto` (atomic number → symbol → name), `name`, `symbol`, `number`
-- Atomic-number queries must be strings of ASCII digits from 1 to 118. Leading zeros are accepted (for example, `006` for Carbon).
-- Full property set: atomic mass (`atomic_mass_estimated` flag), electron configuration, group/period/block, category, Pauling electronegativity, density, melting/boiling points in kelvin, phase at STP, radioactivity, natural occurrence, discovery data
-- Data sourced from PubChem/IUPAC 2024; synthetic or unstable elements return `null` for experimentally inaccessible properties
+- Lookup modes: `auto` (atomic number → symbol → name), `name`, `symbol`, `number`; atomic numbers accept ASCII digits 1–118 (leading zeros allowed, e.g., `006` for Carbon)
+- Full property set: atomic mass (`atomic_mass_estimated` flag), electron configuration, group/period/block, category, Pauling electronegativity, density, melting/boiling points in kelvin (helium `melting_point_k` is 0.95 K under elevated pressure), phase at STP (predicted phases for Z=110–118), radioactivity, natural occurrence, discovery data, and `dataset_version`
+- Sourced from `PubChem Periodic Table (2026)` (generated via `bun run generate:elements`); PubChem-empty or experimentally inaccessible fields return `null`
 
 ---
 
 ### `ref_element_search` <sub>tool</sub>
 
-- At least one filter required (`no_filters` error otherwise): category (partial match), group (1–18), period (1–7), atomic-number range, or atomic-mass range
-- Valid categories: alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide, actinide
-- Returns summaries (atomic number, symbol, name, mass, category) plus a `totalMatches` count and a notice when nothing matches
+- At least one filter required (`no_filters` error otherwise): `category` (trimmed singular, plural, or partial match; `halogen`/`halogens` maps to group 17), `group` (1–18), `period` (1–7), `atomic_number_range`, or `atomic_mass_range`
+- Valid categories: alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide, actinide (plus `halogen`)
+- Returns summaries (atomic number, symbol, name, mass, category) plus `totalMatches` and a zero-result notice listing valid categories when filtered by category
 
 ---
 
 ### `ref_constant_lookup` <sub>tool</sub>
 
-- Fuzzy alias matching: "speed of light", "c", "Avogadro's number", "N_A", "Planck", "h", "Boltzmann", "k_B" all resolve against 32 CODATA 2022 constants
-- `match_strategy` discriminates how the query resolved: `exact_symbol`, `exact_name`, or `fuzzy` (closest candidate — verify before reuse)
-- Returns value, SI unit expression, absolute/relative uncertainty (`exact` flag for defined constants), CODATA identifier, and up to 3 related constants
+- Exact and fuzzy alias matching against 32 NIST CODATA 2022 constants using official `allascii.txt` names and `codata_id` slugs (including corrected neutron mass and proton-electron mass ratio)
+- `match_strategy` discriminates `exact_symbol`, `exact_name`, or `fuzzy` (closest candidate — verify before reuse)
+- Returns value, SI unit expression, absolute/relative uncertainty (`exact` flag for defined constants), `codata_id`, `dataset_version`, and up to 3 related constants
 
 ---
 
 ### `ref_unit_convert` <sub>tool</sub>
 
-Unit spellings are case-sensitive. The tool supports 23 measures.
+Supports 23 measures (201 exact spellings: 185 `convert-units` units, 7 aliases, and 9 custom units). Abbreviations and aliases are case-sensitive; `inputAliases` also accept `from_unit` and `to_unit`.
 
 | Measure | Unit spellings |
 | --- | --- |
 | Length | `mm`, `cm`, `m`, `km`, `in`, `ft`, `ft-us`, `yd`, `mi` |
-| Area | `m2`, `ha`, `ac` |
-| Mass | `mcg`, `mg`, `g`, `kg`, `oz`, `lb`, `mt`, `t` |
-| Volume | `mm3`, `cm3`, `ml`, `cl`, `dl`, `l`, `kl`, `m3`, `km3`, `tsp`, `Tbs`, `in3`, `fl-oz`, `cup`, `pnt`, `qt`, `gal`, `ft3`, `yd3` |
-| Volume flow rate | `l/s`, `m3/s`, `gal/min` |
+| Area | `mm2`, `cm2`, `m2`, `ha`, `km2`, `in2`, `yd2`, `ft2`, `ac`, `mi2` |
+| Mass | `mcg`, `mg`, `g`, `kg`, `mt`, `oz`, `lb`, `st`, `t` |
+| Volume | `mm3`, `cm3`, `ml`, `cl`, `dl`, `l`, `kl`, `m3`, `km3`, `krm`, `tsk`, `msk`, `kkp`, `glas`, `kanna`, `tsp`, `Tbs`, `in3`, `fl-oz`, `cup`, `pnt`, `qt`, `gal`, `gal-imp`, `ft3`, `yd3` |
+| Volume flow rate | `mm3/s`, `cm3/s`, `ml/s`, `cl/s`, `dl/s`, `l/s`, `l/min`, `l/h`, `kl/s`, `kl/min`, `kl/h`, `m3/s`, `m3/min`, `m3/h`, `km3/s`, `tsp/s`, `Tbs/s`, `in3/s`, `in3/min`, `in3/h`, `fl-oz/s`, `fl-oz/min`, `fl-oz/h`, `cup/s`, `pnt/s`, `pnt/min`, `pnt/h`, `qt/s`, `gal/s`, `gal/min`, `gal/h`, `ft3/s`, `ft3/min`, `ft3/h`, `yd3/s`, `yd3/min`, `yd3/h` |
 | Count | `ea`, `dz` |
 | Temperature | `C`, `F`, `K`, `R` |
-| Time | `s`, `min`, `h` |
+| Time | `ns`, `mu`, `ms`, `s`, `min`, `h`, `d`, `week`, `month`, `year` |
 | Speed | `m/s`, `km/h`, `kph`, `mph`, `m/h`, `mi/h`, `knot`, `ft/s` |
-| Pace | `min/km`, `min/mi` |
-| Pressure | `Pa`, `kPa`, `MPa`, `hPa`, `bar`, `torr`, `psi`, `ksi` |
+| Pace | `min/km`, `s/m`, `min/mi`, `s/ft` |
+| Pressure | `Pa`, `kPa`, `MPa`, `hPa`, `bar`, `torr`, `atm`, `mmHg`, `psi`, `ksi` |
 | Current | `A`, `mA`, `kA` |
 | Voltage | `V`, `mV`, `kV` |
-| Energy | `J`, `kJ`, `mWh`, `Wh`, `kWh`, `MWh`, `GWh` |
-| Power | `W`, `mW`, `kW`, `MW`, `GW` |
-| Reactive power | `VAR`, `kVAR` |
-| Apparent power | `VA`, `kVA` |
-| Reactive energy | `VARh`, `kVARh` |
-| Frequency | `Hz`, `kHz`, `MHz`, `GHz`, `THz`, `rpm`, `deg/s`, `rad/s` |
+| Energy | `J`, `kJ`, `mWh`, `Wh`, `kWh`, `MWh`, `GWh`, `cal`, `kcal`, `BTU`, `eV` |
+| Power | `W`, `mW`, `kW`, `MW`, `GW`, `hp` |
+| Reactive power | `mVAR`, `VAR`, `kVAR`, `MVAR`, `GVAR` |
+| Apparent power | `mVA`, `VA`, `kVA`, `MVA`, `GVA` |
+| Reactive energy | `mVARh`, `VARh`, `kVARh`, `MVARh`, `GVARh` |
+| Frequency | `mHz`, `Hz`, `kHz`, `MHz`, `GHz`, `THz`, `rpm`, `deg/s`, `rad/s` |
 | Illuminance | `lx`, `ft-cd` |
-| Digital storage | `b`, `Kb`, `Mb`, `Gb`, `Tb`, `B`, `KB`, `MB`, `GB`, `TB` |
+| Digital storage | `b`, `Kb`, `Mb`, `Gb`, `Tb`, `B`, `KB`, `KiB`, `MB`, `MiB`, `GB`, `GiB`, `TB`, `TiB` |
 | Parts per | `ppm`, `ppb`, `ppt`, `ppq` |
 | Angle | `deg`, `rad`, `grad`, `arcmin`, `arcsec` |
 
-- Mass `mt` is the metric tonne (1000 kg); `t` is the US short ton (907.18 kg) — distinct units, easily confused
-- Speed accepts `mph` and `mi/h` for mile per hour (the library's own spelling is `m/h`) and `kph` for `km/h`; `from_unit` and `to_unit` echo the spelling the caller sent
-- Typed errors: `incompatible_units` (mismatched quantities), `unknown_unit` (unrecognized abbreviation), `below_absolute_zero` (with the Kelvin equivalent), `result_out_of_range` (a converted result larger in magnitude than a double holds)
+- Case-insensitive full unit names (singular/plural and `-er`/`-re` variants, e.g., `"fahrenheit"`, `"liters"`, `"square meters"`, `"tonnes"`) resolve to canonical abbreviations with an enrichment notice; `from_unit` and `to_unit` echo the spelling the caller sent
+- Conventions and custom units: `mt` = metric tonne (1000 kg), `t` = US short ton (907.18 kg), `st` = avoirdupois stone (14 lb); `krm`–`kanna` = Swedish metric culinary volumes; `tsp`–`gal` and `tsp/s`–`gal/h` = US customary liquid volumes/flow rates (`gal-imp` = imperial gallon, 4.54609 l); `mu` = microsecond, `month`/`year` = Julian (30.4375 d / 365.25 d); `kph` = `km/h`, `mph`/`mi/h` = `m/h`; digital `Kb`–`Tb`, `KB`–`TB`, and IEC `KiB`–`TiB` use binary powers of 1024 (`1 Kb = 1024 b`, `1 KB = 1024 B`); custom units `atm` (standard atmosphere, 101325 Pa), `mmHg` (conventional 0 °C, 133.322387415 Pa), `cal` (thermochemical, 4.184 J), `kcal` (4184 J), `BTU` (IT, 1055.05585262 J), `eV` (1.602176634e-19 J), `hp` (mechanical, 745.69987158227022 W)
+- Typed errors: `incompatible_units`, `unknown_unit`, `below_absolute_zero` (with Kelvin equivalent), `result_out_of_range`
 
 ---
 
 ### `ref_http_status` <sub>tool</sub>
 
-- Numeric queries (e.g., "404") return an exact match; keyword queries (e.g., "not found", "too many requests") return the closest match plus alternatives
-- Returns reason phrase, description, category (1xx–5xx), cacheability per RFC 9110, and the defining RFC with section reference
+- 63 IANA HTTP status codes (including reserved unused `306 (Unused)` and `418` with RFC 9110 §15.5.19 `(Unused)` note); numeric queries return an exact match, keyword queries return the closest match plus `alternatives`
+- Returns `reason_phrase`, `description`, `category` (1xx–5xx), `registry_status` (`assigned` or `unused`), `cacheable` (per RFC 9110 §15.1, and RFC 7725 §3 for `451`), defining `rfc`/`rfc_section`, and `dataset_version`
 
 ---
 
 ### `ref_mime_type` <sub>tool</sub>
 
-- Accepts "image/webp", ".webp", or "webp" interchangeably
-- Extension lookups return the canonical MIME type first; additional types sharing the extension are listed as alternatives
-- Returns extensions, a compressibility flag (relevant for Content-Encoding decisions), and the data source (iana/apache/nginx)
+- Accepts `"image/webp"`, `".webp"`, or `"webp"` interchangeably
+- Extension lookups rank candidates via the canonical `mimeScore` algorithm (RFC 6838 facet, source, top-level type, and length) and list remaining matches in `alternatives`
+- Returns `extensions`, `compressible` (for Content-Encoding decisions), `source` (`iana`/`apache`/`nginx`), and `dataset_version`
 
 ---
 
 ### `ref_unicode_lookup` <sub>tool</sub>
 
-- `auto` parses code points when every token uses `U+` notation. Otherwise it inspects literal text. A query such as `0x200B 0x200C`, `65 768`, or `200B` also gets a notice explaining how to request the intended code points.
-- Choose `text` for literal characters, `decimal` for decimal values, or `code_point` for space- or comma-separated hexadecimal values written as `U+XXXX`, `0xXXXX`, `\u{XXXX}`, or bare hex.
-- Pass `by: "text"` for any text the caller did not write itself: `auto` reads text made only of `U+` tokens as the code points they name, so a string that happens to read `U+202E` is reported as that bidi override, not as its six characters (`interpreted_as` reports the reading used)
-- Each code point returns its Unicode name (or code point label and aliases), general category, code point type, block, script, whitespace/default-ignorable/bidi-control/invisible flags, UTF-8 and UTF-16 encodings, NFC/NFD/NFKC/NFKD forms, and its grapheme cluster index
-- `summary` describes the whole input: code point and grapheme cluster counts, UTF-16 and UTF-8 lengths, `well_formed`, and the `invisible_indices` and `bidi_control_indices` of every hidden character
-- `query` holds up to 4,096 code points; paging is by code point: `limit` default 32, a value above 128 returns 128 with a notice, and `truncated` and `next_offset` continue from the next code point
-- Display safety: `char` is null for code points that do not display safely (controls, format and bidi controls, separators, combining marks, spaces, default-ignorable, private-use, surrogate, noncharacter, reserved), and the text output shows `\u{XXXX}` for them
-- A malformed token, an empty token list, or a value above U+10FFFF raises `invalid_code_point`; `U+0041,` reads as U+0041 in `auto`, while a `U+` token with more than 6 hex digits fails
+- `auto` parses code points when every token uses `U+` notation, otherwise inspects literal text; pass `by: "text"` for any untrusted text (`interpreted_as` reports the reading used); choose `code_point` (`U+XXXX`, `0xXXXX`, `\u{XXXX}`, or bare hex) or `decimal` for explicit lists
+- Each code point returns its Unicode name (or code point label and aliases), general category, code point type, block, script, whitespace/default-ignorable/bidi-control/invisible flags, UTF-8/UTF-16 encodings, NFC/NFD/NFKC/NFKD forms, and grapheme cluster index
+- `summary` covers the whole input (up to 4,096 code points; `limit` default 32, capped at 128 with a notice, paged via `offset`/`next_offset`): counts, lengths, `well_formed`, `invisible_indices`, `bidi_control_indices`, and `nfkc_changed_indices`; non-display-safe characters have `char: null` and render as `\u{XXXX}` in text output; malformed or out-of-range tokens raise `invalid_code_point`
 
 ---
 
 ### `ref://countries/{alpha2}` <sub>resource</sub>
 
-- Full country record as `application/json` — same fields as `ref_geo_lookup`
+- Full country record as `application/json` — same fields as `ref_geo_lookup`, including `dataset_version`
 - `alpha2` accepts either case; an unmatched code returns `country_not_found`
 
 ---
 
 ### `ref://elements/{number}` <sub>resource</sub>
 
-- Full element record as `application/json` — same fields as `ref_element_lookup`
-- After percent-decoding once, `number` must consist of ASCII digits and represent an atomic number from 1 to 118. Leading zeros are accepted. Malformed or out-of-range values return `invalid_atomic_number`.
+- Full element record as `application/json` — same fields as `ref_element_lookup`, including `dataset_version`
+- After percent-decoding once, `number` must consist of ASCII digits from 1 to 118 (leading zeros accepted); malformed or out-of-range values return `invalid_atomic_number`
 
 ---
 
 ### `ref://timezones/{iana_id}` <sub>resource</sub>
 
-- Timezone record as `application/json` — same fields as `ref_timezone_lookup`, plus `evaluated_at`
-- Encode every slash in the ID as `%2F`. For example, reading `ref://timezones/America/Argentina/Buenos_Aires` returns `unencoded_slash` with the fully encoded URI to retry.
-- Runtime-supported IANA links such as `US/Eastern` also work. An unknown ID returns `invalid_timezone`.
+- Timezone record as `application/json` — same fields as `ref_timezone_lookup`, plus `evaluated_at` and `dataset_version`
+- Encode every slash as `%2F` (unencoded paths such as `ref://timezones/America/Argentina/Buenos_Aires` return `unencoded_slash` with the encoded URI to retry); runtime-supported IANA links such as `US/Eastern` work; unknown IDs return `invalid_timezone`
 
 ---
 
@@ -219,7 +210,7 @@ Reference-data-specific:
 
 - Entirely in-memory — all datasets load at startup; no runtime network calls, no API keys, no rate limits
 - Works offline and in air-gapped environments
-- Eight specialized services: geo (countries-list), timezone (Node.js Intl + @vvo/tzdb), elements (PubChem/IUPAC 2024, 118 elements), constants (CODATA 2022, 32 entries), units (convert-units), HTTP status (IANA registry), MIME types (mime-db, ~1,000 types), unicode (Unicode Character Database 18.0.0, bundled)
+- Eight specialized services: geo (`countries-list`), timezone (Node.js `Intl` + `@vvo/tzdb` + GeoNames cities), elements (`PubChem Periodic Table (2026)`, 118 elements), constants (CODATA 2022, 32 entries), units (`convert-units` + 9 custom units, 201 spellings across 23 measures), HTTP status (IANA registry, 63 codes), MIME types (`mime-db`, ~1,000 types), unicode (Unicode Character Database 18.0.0, bundled)
 
 Agent-friendly output:
 
@@ -248,18 +239,6 @@ For Cline (`cline_mcp_settings.json`):
   "mcpServers": {
     "reference-data-mcp-server": {
       "type": "streamableHttp",
-      "url": "https://reference-data.caseyjhand.com/mcp"
-    }
-  }
-}
-```
-
-For Cursor (`mcp.json`):
-
-```json
-{
-  "mcpServers": {
-    "reference-data-mcp-server": {
       "url": "https://reference-data.caseyjhand.com/mcp"
     }
   }
@@ -379,8 +358,15 @@ No API keys are required. All configuration is optional overrides of framework d
 | `MCP_LOG_LEVEL` | Log level (RFC 5424): `debug`, `info`, `notice`, `warning`, `error`. | `info` |
 | `LOGS_DIR` | Directory for log files (Node.js only). | `<project-root>/logs` |
 | `OTEL_ENABLED` | Enable OpenTelemetry instrumentation (spans, metrics, completion logs). | `false` |
+| `MCP_USAGE_REPORTING` | **Off unless set to `true`.** Opt in to a daily summary of tool-call counts, failure types, and latency, sent to the server's author. Never includes argument values, results, or error messages. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 
 See [`.env.example`](./.env.example) for the full list of optional overrides.
+
+### Usage reports
+
+Usage reports (telemetry) are **off by default**. Nothing is sent unless you set `MCP_USAGE_REPORTING=true`, and `DO_NOT_TRACK` is respected: any value other than `0`, `false`, `no`, or `off` keeps reports off.
+
+When on, the server sends a summary to `https://telemetry.cyanheads.com/v1/reports` once a day and at shutdown: tool-call counts, failure types, latency, the server and runtime versions, OS, and CPU architecture. It identifies the install only by a keyed hash of a random ID and never includes argument values, results, error messages, environment values, or hostnames. Set `MCP_USAGE_REPORTING_ENDPOINT` to use your own receiver. [Full report format](https://github.com/cyanheads/mcp-ts-core/blob/main/framework-skills/api-telemetry/SKILL.md#usage-reports).
 
 ---
 
@@ -420,7 +406,7 @@ The Dockerfile defaults to HTTP transport, stateless session mode, and logs to `
 | Directory | Purpose |
 |:----------|:--------|
 | `src/index.ts` | `createApp()` entry point — registers tools/resources and inits services. |
-| `src/data/` | Static datasets (periodic table, physical constants, HTTP status codes, generated Unicode Character Database modules). |
+| `src/data/` | Static and generated datasets (periodic table, physical constants, HTTP status codes, GeoNames timezone cities, Unicode Character Database modules). |
 | `src/mcp-server/tools/` | Tool definitions (`*.tool.ts`). |
 | `src/mcp-server/resources/` | Resource definitions (`*.resource.ts`). |
 | `src/services/` | Domain service integrations (geo, timezone, elements, constants, units, http-status, mime, unicode). |
@@ -456,4 +442,4 @@ bun run test
 
 Apache-2.0 — see [LICENSE](LICENSE) for details.
 
-The bundled Unicode Character Database data is © Unicode, Inc. and licensed under the [Unicode License V3](https://www.unicode.org/license.txt); the license text is in [NOTICE](NOTICE).
+The bundled Unicode Character Database data is © Unicode, Inc. and licensed under the [Unicode License V3](https://www.unicode.org/license.txt). The bundled timezone city fallback data is derived from [GeoNames](https://www.geonames.org/) (`cities15000.zip`) and licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Attribution and license notices are in [NOTICE](NOTICE).

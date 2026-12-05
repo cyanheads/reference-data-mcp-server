@@ -1,6 +1,6 @@
 # reference-data-mcp-server - Directory Structure
 
-Generated on: 2026-11-22 09:35:49
+Generated on: 2026-12-05 18:19:14
 
 ```text
 reference-data-mcp-server/
@@ -132,6 +132,8 @@ reference-data-mcp-server/
 │   ├── clean-mcpb.ts
 │   ├── clean.ts
 │   ├── devcheck.ts
+│   ├── generate-periodic-table.ts
+│   ├── generate-timezone-cities.ts
 │   ├── generate-unicode-data.ts
 │   ├── install-otel.ts
 │   ├── lint-mcp.ts
@@ -149,6 +151,7 @@ reference-data-mcp-server/
 │   │   │   ├── names.ts
 │   │   │   ├── normalization.ts
 │   │   │   └── properties.ts
+│   │   ├── geonames-cities.ts
 │   │   ├── http-status-codes.ts
 │   │   ├── periodic-table.ts
 │   │   └── physical-constants.ts
@@ -196,8 +199,9 @@ reference-data-mcp-server/
 │   │   │   ├── types.ts
 │   │   │   ├── unicode-service.ts
 │   │   │   └── unicode-tables.ts
-│   │   └── units/
-│   │       └── units-service.ts
+│   │   ├── units/
+│   │   │   └── units-service.ts
+│   │   └── package-version.ts
 │   ├── types/
 │   │   └── convert-units.d.ts
 │   └── index.ts
@@ -216,11 +220,12 @@ reference-data-mcp-server/
 │   ├── security/
 │   │   └── injection-and-edge-cases.test.ts
 │   ├── services/
-│   │   └── unicode/
-│   │       ├── display-escape.test.ts
-│   │       ├── grapheme-clusters.test.ts
-│   │       ├── unicode-service.test.ts
-│   │       └── unicode-tables.test.ts
+│   │   ├── unicode/
+│   │   │   ├── display-escape.test.ts
+│   │   │   ├── grapheme-clusters.test.ts
+│   │   │   ├── unicode-service.test.ts
+│   │   │   └── unicode-tables.test.ts
+│   │   └── package-version.test.ts
 │   ├── tools/
 │   │   ├── caller-display.test.ts
 │   │   ├── enrichment-markdown.test.ts
