@@ -3,10 +3,10 @@
  * @module tests/tools/ref-mime-type.tool.test
  */
 
-import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { refMimeType } from '@/mcp-server/tools/definitions/ref-mime-type.tool.js';
-import { initMimeService } from '@/services/mime/mime-service.js';
+import { initMimeService, mimeScore } from '@/services/mime/mime-service.js';
 import { expectText } from '../test-helpers.js';
 
 beforeAll(() => {
@@ -111,6 +111,7 @@ describe('refMimeType', () => {
       extensions: ['json'],
       compressible: true,
       source: 'iana',
+      dataset_version: 'mime-db 1.54.0',
     };
     const blocks = refMimeType.format!(output);
     const text = expectText(blocks);
@@ -118,6 +119,7 @@ describe('refMimeType', () => {
     expect(text).toContain('.json');
     expect(text).toContain('Yes');
     expect(text).toContain('iana');
+    expect(text).toContain('**Dataset:** mime-db 1.54.0');
   });
 
   it('formats null compressible as Unknown', () => {
@@ -126,6 +128,7 @@ describe('refMimeType', () => {
       extensions: ['bin'],
       compressible: null,
       source: 'iana',
+      dataset_version: 'mime-db 1.54.0',
     };
     const blocks = refMimeType.format!(output);
     const text = expectText(blocks);
@@ -139,10 +142,120 @@ describe('refMimeType', () => {
       compressible: true,
       source: 'iana',
       alternatives: [{ type: 'application/javascript', source: 'iana' }],
+      dataset_version: 'mime-db 1.54.0',
     };
     const blocks = refMimeType.format!(output);
     const text = expectText(blocks);
     expect(text).toContain('Alternative types');
     expect(text).toContain('application/javascript');
+  });
+
+  it.each([
+    ['.mp4', 'video/mp4', 'iana', ['application/mp4']],
+    ['.mp3', 'audio/mpeg', 'iana', ['audio/mp3']],
+    ['.zip', 'application/zip', 'iana', ['application/x-zip-compressed']],
+    ['.js', 'text/javascript', 'iana', ['application/javascript']],
+    ['.dmg', 'application/x-apple-diskimage', 'apache', ['application/octet-stream']],
+  ])(
+    'ranks canonical primary type and alternatives for %s -> %s',
+    async (query, expectedType, expectedSource, expectedAlts) => {
+      const result = await runToolContract(refMimeType, { query });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        type: expectedType,
+        source: expectedSource,
+      });
+      const structured = result.structuredContent as {
+        alternatives?: Array<{ type: string; source: string | null }>;
+      };
+      expect(structured.alternatives?.map((a) => a.type)).toEqual(expectedAlts);
+      const text = expectText(result.content);
+      expect(text).toContain(`**Type:** ${expectedType}`);
+      for (const alt of expectedAlts) {
+        expect(text).toContain(alt);
+      }
+    },
+  );
+
+  it.each([
+    ['.jpg', 'image/jpeg'],
+    ['.xml', 'application/xml'],
+    ['.rtf', 'application/rtf'],
+    ['.wav', 'audio/wav'],
+    ['.json', 'application/json'],
+    ['.html', 'text/html'],
+    ['.css', 'text/css'],
+    ['.svg', 'image/svg+xml'],
+    ['.pdf', 'application/pdf'],
+    ['.webp', 'image/webp'],
+    ['.wasm', 'application/wasm'],
+    ['.ts', 'video/mp2t'],
+    ['.md', 'text/markdown'],
+    ['.ico', 'image/vnd.microsoft.icon'],
+  ])(
+    'preserves canonical resolution for control extension %s -> %s',
+    async (query, expectedType) => {
+      const result = await runToolContract(refMimeType, { query });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({ type: expectedType });
+    },
+  );
+
+  it('orders multi-type alternatives descending by mimeScore (wav, exe, prc)', async () => {
+    const wav = await runToolContract(refMimeType, { query: '.wav' });
+    expect(wav.structuredContent).toMatchObject({
+      type: 'audio/wav',
+      alternatives: [
+        { type: 'audio/wave', source: null },
+        { type: 'audio/x-wav', source: 'apache' },
+      ],
+    });
+
+    const exe = await runToolContract(refMimeType, { query: '.exe' });
+    expect(exe.structuredContent).toMatchObject({
+      type: 'application/x-msdos-program',
+      alternatives: [
+        { type: 'application/x-msdownload', source: 'apache' },
+        { type: 'application/octet-stream', source: 'iana' },
+      ],
+    });
+
+    const prc = await runToolContract(refMimeType, { query: '.prc' });
+    expect(prc.structuredContent).toMatchObject({
+      type: 'model/prc',
+      alternatives: [
+        { type: 'application/x-mobipocket-ebook', source: 'apache' },
+        { type: 'application/x-pilot', source: 'nginx' },
+      ],
+    });
+  });
+
+  it('computes mimeScore across facets, sources, top-level types, octet-stream, and length tie-breaker', () => {
+    expect(mimeScore('application/octet-stream', 'iana')).toBe(0);
+    // Facets: prs. (100) < x- (200) < x. (300) < vnd. (400) < standard (900)
+    expect(mimeScore('application/prs.a', 'iana')).toBeCloseTo(100 + 40 + 1 + (1 - 17 / 100));
+    expect(mimeScore('application/x-a', 'iana')).toBeCloseTo(200 + 40 + 1 + (1 - 15 / 100));
+    expect(mimeScore('application/x.a', 'iana')).toBeCloseTo(300 + 40 + 1 + (1 - 15 / 100));
+    expect(mimeScore('application/vnd.a', 'iana')).toBeCloseTo(400 + 40 + 1 + (1 - 17 / 100));
+    expect(mimeScore('application/a', 'iana')).toBeCloseTo(900 + 40 + 1 + (1 - 13 / 100));
+    // Sources: nginx (10) < apache (20) < unset (30) < iana (40)
+    expect(mimeScore('text/a', 'nginx')).toBeCloseTo(900 + 10 + 0 + (1 - 6 / 100));
+    expect(mimeScore('text/a', 'apache')).toBeCloseTo(900 + 20 + 0 + (1 - 6 / 100));
+    expect(mimeScore('text/a', undefined)).toBeCloseTo(900 + 30 + 0 + (1 - 6 / 100));
+    expect(mimeScore('text/a', 'iana')).toBeCloseTo(900 + 40 + 0 + (1 - 6 / 100));
+    // Types: other (0) < application (1) < font/audio (2) < video (3)
+    expect(mimeScore('font/a', 'iana')).toBeCloseTo(900 + 40 + 2 + (1 - 6 / 100));
+    expect(mimeScore('audio/a', 'iana')).toBeCloseTo(900 + 40 + 2 + (1 - 7 / 100));
+    expect(mimeScore('video/a', 'iana')).toBeCloseTo(900 + 40 + 3 + (1 - 7 / 100));
+    // Shorter type wins on identical facet/source/type
+    expect(mimeScore('audio/wav')).toBeGreaterThan(mimeScore('audio/wave'));
+  });
+
+  it('exposes dataset_version on structuredContent and content (#71)', async () => {
+    const result = await runToolContract(refMimeType, { query: 'application/json' });
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as { dataset_version?: string };
+    expect(sc.dataset_version).toMatch(/^mime-db \d+\.\d+\.\d+/);
+    expect(expectText(result.content)).toContain(`**Dataset:** ${sc.dataset_version}`);
   });
 });

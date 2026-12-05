@@ -368,6 +368,7 @@ export class UnicodeService {
     const records: CodePointRecord[] = [];
     const invisibleIndices: number[] = [];
     const bidiControlIndices: number[] = [];
+    const nfkcChangedIndices: number[] = [];
     let utf16Total = 0;
     let utf8Total: number | null = 0;
 
@@ -375,6 +376,7 @@ export class UnicodeService {
       const properties = this.#tables.properties(codePoint);
       if (isInvisible(codePoint, properties)) invisibleIndices.push(index);
       if (properties.bidiControl) bidiControlIndices.push(index);
+      if (this.#tables.hasNfkcChange(codePoint)) nfkcChangedIndices.push(index);
       if (index >= offset && index < end) {
         const clusterIndex = clusters[index];
         if (clusterIndex === undefined) {
@@ -398,6 +400,7 @@ export class UnicodeService {
         well_formed: utf8Total !== null,
         invisible_indices: invisibleIndices,
         bidi_control_indices: bidiControlIndices,
+        nfkc_changed_indices: nfkcChangedIndices,
       },
       codePoints: records,
       truncated,

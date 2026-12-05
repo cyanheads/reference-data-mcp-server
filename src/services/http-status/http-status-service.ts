@@ -4,10 +4,10 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
-import type { HttpStatusCode } from '../../data/http-status-codes.js';
+import type { HttpRegistryStatus, HttpStatusCode } from '../../data/http-status-codes.js';
 import { DATASET_VERSION, httpStatusCodes } from '../../data/http-status-codes.js';
 
-export type { HttpStatusCode };
+export type { HttpRegistryStatus, HttpStatusCode };
 export { DATASET_VERSION };
 
 export interface HttpStatusResult {
@@ -17,6 +17,7 @@ export interface HttpStatusResult {
   code: number;
   description: string;
   reason_phrase: string;
+  registry_status: HttpRegistryStatus;
   rfc: string;
   rfc_section: string | null;
 }

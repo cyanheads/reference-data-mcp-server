@@ -163,6 +163,7 @@ describe('refUnicodeLookup — wiring', () => {
         well_formed: true,
         invisible_indices: [0],
         bidi_control_indices: [],
+        nfkc_changed_indices: [],
       },
       code_points: [
         {
@@ -199,6 +200,7 @@ describe('refUnicodeLookup — wiring', () => {
         '**UTF-16 length:** 1 · **UTF-8 length:** 3 · **Well-formed:** Yes',
         '**Invisible:** 1 at index 0',
         '**Bidi controls:** none',
+        '**NFKC-changed:** none',
         '**Page:** code points 0–0 of 1 · **Truncated:** No · **Next offset:** none (last page)',
         '',
         '## [0] U+200B `\\u{200B}` — ZERO WIDTH SPACE',
@@ -391,6 +393,7 @@ describe('refUnicodeLookup — paging', () => {
     well_formed: true,
     invisible_indices: [150],
     bidi_control_indices: [],
+    nfkc_changed_indices: [],
   };
   const pageLine = (body: string) =>
     rendered(body)[1]
@@ -482,6 +485,7 @@ describe('refUnicodeLookup — same data on both surfaces', () => {
     'code_point_count',
     'grapheme_cluster_count',
     'invisible_indices',
+    'nfkc_changed_indices',
     'utf16_length',
     'utf8_length',
     'well_formed',
@@ -520,6 +524,7 @@ describe('refUnicodeLookup — same data on both surfaces', () => {
         `UTF-16 length: ${summary.utf16_length} · UTF-8 length: ${summary.utf8_length ?? 'not encodable (contains surrogates)'} · Well-formed: ${yesNo(summary.well_formed)}`,
         `Invisible: ${indexList(summary.invisible_indices)}`,
         `Bidi controls: ${indexList(summary.bidi_control_indices)}`,
+        `NFKC-changed: ${indexList(summary.nfkc_changed_indices)}`,
         `Page: ${page} · Truncated: ${yesNo(data.truncated)} · Next offset: ${data.next_offset ?? 'none (last page)'}`,
       ].join('\n'),
     ];
@@ -685,4 +690,45 @@ describe('refUnicodeLookup — display safety', () => {
       expect(error).not.toContain(cp(0x200b));
     },
   );
+});
+
+describe('refUnicodeLookup — nfkc_changed_indices', () => {
+  it('flags NFKC-changed code points across the whole input and renders them in format()', async () => {
+    const query = 'co\u00ADop\u200Bera tion\u200Ds non\u2011trivial';
+    const { result, blocks } = await lookup({ query, by: 'text', limit: 5 });
+    expect(result.structuredContent).toMatchObject({
+      summary: {
+        code_point_count: 28,
+        grapheme_cluster_count: 27,
+        utf16_length: 28,
+        utf8_length: 35,
+        well_formed: true,
+        invisible_indices: [2, 5, 14],
+        bidi_control_indices: [],
+        nfkc_changed_indices: [20],
+      },
+      truncated: true,
+      next_offset: 5,
+    });
+    expect(blocks[0]).toContain('**Bidi controls:** none\n**NFKC-changed:** 1 at index 20');
+    expect(rendered(blocks[0] ?? '')[1]).toContain('NFKC-changed: 1 at index 20');
+  });
+
+  it('keeps nfkc_changed_indices orthogonal to invisible_indices across compatibility forms', async () => {
+    // [0] U+00A0 (invisible + NFKC-changed), [1] U+2011 (NFKC-changed only),
+    // [2] U+FB01 (NFKC-changed only), [3] U+212B (NFKC-changed only),
+    // [4] U+200B (invisible only), [5] U+00E9 (neither), [6] U+AC00 (neither)
+    const { result, blocks } = await lookup({
+      query: 'U+00A0 U+2011 U+FB01 U+212B U+200B U+00E9 U+AC00',
+    });
+    expect(result.structuredContent).toMatchObject({
+      summary: {
+        invisible_indices: [0, 4],
+        bidi_control_indices: [],
+        nfkc_changed_indices: [0, 1, 2, 3],
+      },
+    });
+    expect(blocks[0]).toContain('**NFKC-changed:** 4 at index 0, 1, 2, 3');
+    expect(rendered(blocks[0] ?? '')[1]).toContain('NFKC-changed: 4 at index 0, 1, 2, 3');
+  });
 });

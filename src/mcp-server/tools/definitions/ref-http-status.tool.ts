@@ -5,7 +5,10 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { getHttpStatusService } from '@/services/http-status/http-status-service.js';
+import {
+  DATASET_VERSION,
+  getHttpStatusService,
+} from '@/services/http-status/http-status-service.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
 
 const AlternativeSchema = z.object({
@@ -17,7 +20,7 @@ const AlternativeSchema = z.object({
 export const refHttpStatus = tool('ref_http_status', {
   title: 'HTTP Status Code Lookup',
   description:
-    'Look up an HTTP status code by number or keyword. Returns the reason phrase, description, category (1xx Informational, 2xx Success, 3xx Redirection, 4xx Client Error, 5xx Server Error), whether the code is cacheable by default, and the defining RFC with section reference. For keyword queries, returns the closest match plus alternatives.',
+    'Look up an HTTP status code by number or keyword. Returns the reason phrase, description, category (1xx Informational, 2xx Success, 3xx Redirection, 4xx Client Error, 5xx Server Error), IANA registry status (assigned or unused), whether the code is cacheable by default, and the defining RFC with section reference. For keyword queries, returns the closest match plus alternatives.',
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
@@ -39,9 +42,16 @@ export const refHttpStatus = tool('ref_http_status', {
       .describe(
         'Status code category (1xx Informational, 2xx Success, 3xx Redirection, 4xx Client Error, 5xx Server Error).',
       ),
+    registry_status: z
+      .enum(['assigned', 'unused'])
+      .describe(
+        'IANA registry status: "assigned" for defined status codes or "unused" for reserved unused codes (306, 418).',
+      ),
     cacheable: z
       .boolean()
-      .describe('Whether this status code is cacheable by default per RFC 9110.'),
+      .describe(
+        'Whether this status code is cacheable by default per its defining RFC (RFC 9110 §15.1, or RFC 7725 §3 for 451).',
+      ),
     rfc: z.string().describe('Defining RFC (e.g., "RFC 9110").'),
     rfc_section: z
       .string()
@@ -53,6 +63,7 @@ export const refHttpStatus = tool('ref_http_status', {
       .describe(
         'Other status codes that matched the keyword query. Present only for keyword searches with multiple matches.',
       ),
+    dataset_version: z.string().describe('Bundled HTTP status code registry dataset version.'),
   }),
 
   errors: [
@@ -67,7 +78,8 @@ export const refHttpStatus = tool('ref_http_status', {
   ],
 
   handler(input, ctx) {
-    if (!input.query.trim()) {
+    const trimmed = input.query.trim();
+    if (!trimmed) {
       throw ctx.fail(
         'no_match',
         'Empty query. Provide a numeric code (e.g., "404") or a keyword (e.g., "not found").',
@@ -75,21 +87,22 @@ export const refHttpStatus = tool('ref_http_status', {
     }
     const result = getHttpStatusService().lookup(input.query, ctx);
     if (!result) {
-      const isIntegerQuery = /^\d+$/.test(input.query.trim());
-      const msg = isIntegerQuery
-        ? `HTTP status code ${input.query.trim()} is not a registered IANA code. Use the numeric code directly or search with a keyword.`
+      const msg = /^\d+$/.test(trimmed)
+        ? `HTTP status code ${trimmed} is not a registered IANA code. Use the numeric code directly or search with a keyword.`
         : `No HTTP status code matched "${escapeCallerText(input.query)}". Try the numeric code directly (e.g., "404"), or keywords like "not found", "unauthorized", "too many requests".`;
       throw ctx.fail('no_match', msg);
     }
-    return result;
+    return { ...result, dataset_version: DATASET_VERSION };
   },
 
   format: (result) => {
     const lines = [
       `# ${result.code} ${result.reason_phrase}`,
       `**Category:** ${result.category}`,
+      `**Registry status:** ${result.registry_status}`,
       `**Cacheable:** ${result.cacheable ? 'Yes' : 'No'}`,
       `**RFC:** ${result.rfc}${result.rfc_section ? ` §${result.rfc_section}` : ''}`,
+      `**Dataset:** ${result.dataset_version}`,
       '',
       result.description,
     ];

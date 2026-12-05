@@ -3,7 +3,7 @@
  * @module tests/tools/ref-http-status.tool.test
  */
 
-import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { httpStatusCodes } from '@/data/http-status-codes.js';
 import { refHttpStatus } from '@/mcp-server/tools/definitions/ref-http-status.tool.js';
@@ -91,23 +91,27 @@ describe('refHttpStatus', () => {
     expect(() => refHttpStatus.handler(input, ctx)).toThrow(/No HTTP status code matched/);
   });
 
-  it('formats output with code, phrase, category, and RFC', () => {
+  it('formats output with code, phrase, category, registry status, and RFC', () => {
     const output = {
       code: 404,
       reason_phrase: 'Not Found',
       description: 'The server cannot find the requested resource.',
       category: '4xx Client Error',
+      registry_status: 'assigned' as const,
       cacheable: true,
       rfc: 'RFC 9110',
       rfc_section: '15.5.5',
+      dataset_version: 'IANA HTTP Status Code Registry (2024)',
     };
     const blocks = refHttpStatus.format!(output);
     const text = expectText(blocks);
     expect(text).toContain('404');
     expect(text).toContain('Not Found');
     expect(text).toContain('4xx Client Error');
+    expect(text).toContain('**Registry status:** assigned');
     expect(text).toContain('RFC 9110');
     expect(text).toContain('15.5.5');
+    expect(text).toContain('**Dataset:** IANA HTTP Status Code Registry (2024)');
   });
 
   it('formats alternatives when present', () => {
@@ -116,6 +120,7 @@ describe('refHttpStatus', () => {
       reason_phrase: 'Moved Permanently',
       description: 'The resource has moved.',
       category: '3xx Redirection',
+      registry_status: 'assigned' as const,
       cacheable: true,
       rfc: 'RFC 9110',
       rfc_section: '15.4.2',
@@ -123,6 +128,7 @@ describe('refHttpStatus', () => {
         { code: 302, reason_phrase: 'Found', category: '3xx Redirection' },
         { code: 308, reason_phrase: 'Permanent Redirect', category: '3xx Redirection' },
       ],
+      dataset_version: 'IANA HTTP Status Code Registry (2024)',
     };
     const blocks = refHttpStatus.format!(output);
     const text = expectText(blocks);
@@ -147,13 +153,118 @@ describe('refHttpStatus', () => {
     },
   );
 
-  it('cacheable flags match the RFC 9110 §15.1 heuristically-cacheable set exactly', () => {
-    // The set the `cacheable` field encodes: statuses reusable by a cache with heuristic expiration.
-    const heuristicallyCacheable = [200, 203, 204, 206, 300, 301, 308, 404, 405, 410, 414, 501];
+  it('cacheable flags match the RFC 9110 §15.1 + RFC 7725 §3 heuristically-cacheable set exactly (#63)', () => {
+    // The set the `cacheable` field encodes: statuses reusable by a cache with heuristic expiration
+    // (12 codes in RFC 9110 §15.1 plus 451 in RFC 7725 §3).
+    const heuristicallyCacheable = [
+      200, 203, 204, 206, 300, 301, 308, 404, 405, 410, 414, 451, 501,
+    ];
     const flagged = httpStatusCodes
       .filter((s) => s.cacheable)
       .map((s) => s.code)
       .sort((a, b) => a - b);
     expect(flagged).toEqual(heuristicallyCacheable);
+  });
+
+  it('reports HTTP 451 as cacheable by default per RFC 7725 §3 on both surfaces (#63)', async () => {
+    const result = await runToolContract(refHttpStatus, { query: '451' });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      code: 451,
+      reason_phrase: 'Unavailable For Legal Reasons',
+      cacheable: true,
+      rfc: 'RFC 7725',
+      rfc_section: '3',
+    });
+    expect(expectText(result.content)).toContain('**Cacheable:** Yes');
+  });
+
+  it('looks up 306 as an unused IANA code on both surfaces', async () => {
+    const result = await runToolContract(refHttpStatus, { query: '306' });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      code: 306,
+      reason_phrase: '(Unused)',
+      category: '3xx Redirection',
+      registry_status: 'unused',
+      cacheable: false,
+      rfc: 'RFC 9110',
+      rfc_section: '15.4.7',
+    });
+    const text = expectText(result.content);
+    expect(text).toContain('# 306 (Unused)');
+    expect(text).toContain('**Registry status:** unused');
+    expect(text).toContain('**RFC:** RFC 9110 §15.4.7');
+  });
+
+  it('keeps 418 RFC 2324 details while marking registry_status unused and noting RFC 9110 §15.5.19', async () => {
+    const result = await runToolContract(refHttpStatus, { query: '418' });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      code: 418,
+      reason_phrase: "I'm a Teapot",
+      category: '4xx Client Error',
+      registry_status: 'unused',
+      cacheable: false,
+      rfc: 'RFC 2324',
+      rfc_section: '2.3.2',
+    });
+    const structured = result.structuredContent as { description: string };
+    expect(structured.description).toContain('(Unused)');
+    expect(structured.description).toContain('RFC 9110');
+    expect(structured.description).toContain('15.5.19');
+    const text = expectText(result.content);
+    expect(text).toContain('**Registry status:** unused');
+    expect(text).toContain('RFC 2324 §2.3.2');
+  });
+
+  it('marks normal codes as assigned on both surfaces', async () => {
+    const result = await runToolContract(refHttpStatus, { query: '404' });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      code: 404,
+      registry_status: 'assigned',
+    });
+    expect(expectText(result.content)).toContain('**Registry status:** assigned');
+  });
+
+  it('keyword search "unused" returns 306 with 418 in alternatives, while "teapot" returns 418', async () => {
+    const unused = await runToolContract(refHttpStatus, { query: 'unused' });
+    expect(unused.isError).toBeFalsy();
+    expect(unused.structuredContent).toMatchObject({
+      code: 306,
+      registry_status: 'unused',
+      alternatives: [{ code: 418, reason_phrase: "I'm a Teapot", category: '4xx Client Error' }],
+    });
+
+    const teapot = await runToolContract(refHttpStatus, { query: 'teapot' });
+    expect(teapot.isError).toBeFalsy();
+    expect(teapot.structuredContent).toMatchObject({
+      code: 418,
+      reason_phrase: "I'm a Teapot",
+      registry_status: 'unused',
+    });
+  });
+
+  it('marks only 306 and 418 as unused and all other 61 entries as assigned', () => {
+    const unused = httpStatusCodes
+      .filter((s) => s.registry_status === 'unused')
+      .map((s) => s.code)
+      .sort((a, b) => a - b);
+    const assigned = httpStatusCodes.filter((s) => s.registry_status === 'assigned');
+    expect(unused).toEqual([306, 418]);
+    expect(assigned).toHaveLength(61);
+    expect(httpStatusCodes).toHaveLength(63);
+  });
+
+  it('exposes dataset_version on structuredContent and content (#71)', async () => {
+    const result = await runToolContract(refHttpStatus, { query: '404' });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      dataset_version: 'IANA HTTP Status Code Registry (2024)',
+    });
+    expect(expectText(result.content)).toContain(
+      '**Dataset:** IANA HTTP Status Code Registry (2024)',
+    );
   });
 });

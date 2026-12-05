@@ -13,6 +13,7 @@ import {
   initUnicodeService,
   parseQuery,
 } from '@/services/unicode/unicode-service.js';
+import { loadUnicodeTables } from '@/services/unicode/unicode-tables.js';
 
 beforeAll(() => {
   initUnicodeService();
@@ -888,6 +889,7 @@ describe('inspect — summary and clusters', () => {
       well_formed: true,
       invisible_indices: [1, 3, 5],
       bidi_control_indices: [],
+      nfkc_changed_indices: [],
     });
     expect(result.codePoints[1]).toMatchObject({
       script: 'Inherited',
@@ -912,6 +914,7 @@ describe('inspect — summary and clusters', () => {
       well_formed: true,
       invisible_indices: [5],
       bidi_control_indices: [],
+      nfkc_changed_indices: [],
     });
     expect(result.codePoints[7]).toMatchObject({
       code_point: 'U+0077',
@@ -939,12 +942,48 @@ describe('inspect — summary and clusters', () => {
     expect(lookup('U+D800').summary).toMatchObject({ utf8_length: null, well_formed: false });
   });
 
-  it('lists bidi controls and invisible code points over the whole input', () => {
+  it('lists bidi controls, invisible, and NFKC-changed code points over the whole input', () => {
     const text = `a${cp(0x202e)}b${cp(0x9, 0xa, 0xd, 0x20, 0xa0, 0x2066, 0x0)}`;
     const result = lookup(text, 'text', 0, 1);
     expect(result.codePoints).toHaveLength(1);
     expect(result.summary.bidi_control_indices).toEqual([1, 8]);
     expect(result.summary.invisible_indices).toEqual([1, 7, 8, 9]);
+    // U+00A0 at index 7 is both invisible and NFKC-changed (orthogonal).
+    expect(result.summary.nfkc_changed_indices).toEqual([7]);
+  });
+
+  it('reports nfkc_changed_indices for the manuscript repro and across pages', () => {
+    const repro = 'co\u00ADop\u200Bera tion\u200Ds non\u2011trivial';
+    const paged = lookup(repro, 'text', 0, 5);
+    expect(paged.summary).toEqual({
+      code_point_count: 28,
+      grapheme_cluster_count: 27,
+      utf16_length: 28,
+      utf8_length: 35,
+      well_formed: true,
+      invisible_indices: [2, 5, 14],
+      bidi_control_indices: [],
+      nfkc_changed_indices: [20],
+    });
+    const pastEnd = lookup(repro, 'text', 50, 5);
+    expect(pastEnd.summary).toEqual(paged.summary);
+  });
+
+  it('hasNfkcChange agrees with normalization(cp).nfkc across every Unicode code point', () => {
+    const tables = loadUnicodeTables();
+    for (let codePoint = 0; codePoint <= 0x10ffff; codePoint++) {
+      const { nfkc } = tables.normalization(codePoint);
+      const expected = nfkc.length !== 1 || nfkc[0] !== codePoint;
+      expect(tables.hasNfkcChange(codePoint), `U+${codePoint.toString(16)}`).toBe(expected);
+    }
+    for (const invalid of [-1, 0x110000, 1.5, Number.NaN]) {
+      expect(() => tables.hasNfkcChange(invalid)).toThrow(
+        expect.objectContaining({
+          code: JsonRpcErrorCode.InternalError,
+          data: { codePoint: invalid },
+        }),
+      );
+    }
   });
 
   it('counts U+FFFF as one UTF-16 unit and U+10000 as two', () => {
@@ -1161,6 +1200,8 @@ describe('linear time over caller text', () => {
     ['an Indic conjunct chain', (n) => fill(cp(0x915, 0x94d), n)],
     ['Hangul jamo L V T', (n) => fill(cp(0x1100, 0x1161, 0x11a8), n)],
     ['invisible code points throughout', (n) => fill(cp(0x200b), n)],
+    ['NFKC-changed code points throughout', (n) => fill(cp(0x2011, 0xfb01, 0x00a0), n)],
+    ['18-code-point NFKC expansions throughout', (n) => fill(cp(0xfdfa), n)],
     ['lone surrogates', (n) => String.fromCharCode(0xd800).repeat(n)],
   ])(
     'inspect stays linear — %s',

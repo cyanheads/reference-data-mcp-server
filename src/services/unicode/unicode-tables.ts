@@ -111,6 +111,8 @@ export interface UnicodeTables {
   block(codePoint: number): string | null;
   /** General_Category long alias for a short alias (`Cf` → `Format`); throws for any other value. */
   categoryName(generalCategory: string): string;
+  /** True when the code point's single-code-point NFKC form differs from itself. Zero allocations. */
+  hasNfkcChange(codePoint: number): boolean;
   /** Unicode Name: stored, Hangul syllable (NR1), or range-derived (NR2); null when it has none. */
   name(codePoint: number): string | null;
   /** NFC, NFD, NFKC, and NFKD of the code point; the code point itself in every form when unlisted. */
@@ -163,11 +165,12 @@ export function loadUnicodeTables(): UnicodeTables {
   propertyTable ??= decodeProperties();
   const { properties, categoryName } = propertyTable;
   const block = decodeBlocks();
-  const normalization = decodeNormalization();
+  const { hasNfkcChange, normalization } = decodeNormalization();
   return {
     aliases: (codePoint) => aliases(checkCodePoint(codePoint)),
     block: (codePoint) => block(checkCodePoint(codePoint)),
     categoryName,
+    hasNfkcChange: (codePoint) => hasNfkcChange(checkCodePoint(codePoint)),
     name: (codePoint) => name(checkCodePoint(codePoint)),
     normalization: (codePoint) => normalization(checkCodePoint(codePoint)),
     properties: (codePoint) => properties(checkCodePoint(codePoint)),
@@ -423,11 +426,12 @@ function decodeBlocks(): (codePoint: number) => string | null {
   return (codePoint) => blocks.find(codePoint);
 }
 
-function decodeNormalization(): (codePoint: number) => NormalizationForms {
+function decodeNormalization(): Pick<UnicodeTables, 'hasNfkcChange' | 'normalization'> {
   const table = 'normalization';
   const field = 'NORMALIZATION_FORMS';
   const rows = NORMALIZATION_FORMS.split(';');
   const rowCodePoints = new Int32Array(rows.length);
+  const rowNfkcChanged = new Uint8Array(rows.length);
   const rowForms: (readonly number[])[][] = [];
   let codePoint = 0;
   rows.forEach((row, i) => {
@@ -453,26 +457,36 @@ function decodeNormalization(): (codePoint: number) => NormalizationForms {
     }
     if (forms.length !== 4) malformed(table, field, `row ${i} has ${forms.length} forms`);
     rowCodePoints[i] = codePoint;
+    const nfkc = forms[2] ?? [];
+    rowNfkcChanged[i] = nfkc.length !== 1 || nfkc[0] !== codePoint ? 1 : 0;
     rowForms.push(forms);
   });
 
-  return (cp) => {
-    const row = floorIndex(rowCodePoints, cp);
-    if (row >= 0 && rowCodePoints[row] === cp) {
-      const [nfc = [], nfd = [], nfkc = [], nfkd = []] = at(rowForms, row);
-      return { nfc: [...nfc], nfd: [...nfd], nfkc: [...nfkc], nfkd: [...nfkd] };
-    }
-    if (cp >= HANGUL_FIRST && cp <= HANGUL_LAST) {
-      const s = cp - HANGUL_FIRST;
-      const t = s % JAMO_T_COUNT;
-      const decomposed = [
-        JAMO_L_BASE + Math.floor(s / JAMO_VT_COUNT),
-        JAMO_V_BASE + Math.floor((s % JAMO_VT_COUNT) / JAMO_T_COUNT),
-      ];
-      if (t > 0) decomposed.push(JAMO_T_BASE + t);
-      return { nfc: [cp], nfd: decomposed, nfkc: [cp], nfkd: [...decomposed] };
-    }
-    return { nfc: [cp], nfd: [cp], nfkc: [cp], nfkd: [cp] };
+  return {
+    // Hangul syllables and unlisted code points map to themselves under NFKC, so only rows in
+    // `rowCodePoints` can change under NFKC.
+    hasNfkcChange: (cp) => {
+      const row = floorIndex(rowCodePoints, cp);
+      return row >= 0 && rowCodePoints[row] === cp && rowNfkcChanged[row] === 1;
+    },
+    normalization: (cp) => {
+      const row = floorIndex(rowCodePoints, cp);
+      if (row >= 0 && rowCodePoints[row] === cp) {
+        const [nfc = [], nfd = [], nfkc = [], nfkd = []] = at(rowForms, row);
+        return { nfc: [...nfc], nfd: [...nfd], nfkc: [...nfkc], nfkd: [...nfkd] };
+      }
+      if (cp >= HANGUL_FIRST && cp <= HANGUL_LAST) {
+        const s = cp - HANGUL_FIRST;
+        const t = s % JAMO_T_COUNT;
+        const decomposed = [
+          JAMO_L_BASE + Math.floor(s / JAMO_VT_COUNT),
+          JAMO_V_BASE + Math.floor((s % JAMO_VT_COUNT) / JAMO_T_COUNT),
+        ];
+        if (t > 0) decomposed.push(JAMO_T_BASE + t);
+        return { nfc: [cp], nfd: decomposed, nfkc: [cp], nfkd: [...decomposed] };
+      }
+      return { nfc: [cp], nfd: [cp], nfkc: [cp], nfkd: [cp] };
+    },
   };
 }
 

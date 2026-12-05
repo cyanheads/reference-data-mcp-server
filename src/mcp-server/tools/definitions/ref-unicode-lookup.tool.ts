@@ -145,6 +145,11 @@ const SummarySchema = z
     bidi_control_indices: z
       .array(z.number().int().describe('Index of a bidi-control code point.'))
       .describe('Index of every bidi-control code point in the whole input, ascending.'),
+    nfkc_changed_indices: z
+      .array(z.number().int().describe('Index of an NFKC-changed code point.'))
+      .describe(
+        'Index of every code point in the whole input whose single-code-point NFKC form differs from itself, ascending.',
+      ),
   })
   .describe('Facts about the whole input, not only this page.');
 
@@ -174,7 +179,7 @@ function recordLines(record: z.infer<typeof CodePointRecordSchema>): string[] {
 
 export const refUnicodeLookup = tool('ref_unicode_lookup', {
   title: 'Unicode Character Lookup',
-  description: `Identify every code point in a string, or look up code points written as U+XXXX or as decimal numbers. Each code point returns its Unicode name (or code point label and aliases), general category, code point type, block, script, whitespace, default-ignorable, bidi-control, and invisible flags, UTF-8 and UTF-16 encodings, its NFC/NFD/NFKC/NFKD forms, and the grapheme cluster it belongs to. The summary covers the whole input and lists the index of every invisible and bidi-control code point. Use it to find zero-width spaces, non-breaking spaces, bidi overrides, and other hidden characters, or to see how an emoji sequence or a combining mark is built; pass by "text" for any text you did not write yourself. Data is the Unicode Character Database ${UNICODE_VERSION}, bundled. In the text output, characters that would not display safely appear as \\u{XXXX} escapes.`,
+  description: `Identify every code point in a string, or look up code points written as U+XXXX or as decimal numbers. Each code point returns its Unicode name (or code point label and aliases), general category, code point type, block, script, whitespace, default-ignorable, bidi-control, and invisible flags, UTF-8 and UTF-16 encodings, its NFC/NFD/NFKC/NFKD forms, and the grapheme cluster it belongs to. The summary covers the whole input and lists the index of every invisible, bidi-control, and NFKC-changed code point. Use it to find zero-width spaces, non-breaking spaces, bidi overrides, compatibility look-alikes (such as non-breaking hyphens, fullwidth letters, and ligatures), and other hidden characters, or to see how an emoji sequence or a combining mark is built; pass by "text" for any text you did not write yourself. Data is the Unicode Character Database ${UNICODE_VERSION}, bundled. In the text output, characters that would not display safely appear as \\u{XXXX} escapes.`,
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
@@ -284,6 +289,7 @@ export const refUnicodeLookup = tool('ref_unicode_lookup', {
       `**UTF-16 length:** ${summary.utf16_length} · **UTF-8 length:** ${summary.utf8_length ?? 'not encodable (contains surrogates)'} · **Well-formed:** ${yesNo(summary.well_formed)}`,
       `**Invisible:** ${indexList(summary.invisible_indices)}`,
       `**Bidi controls:** ${indexList(summary.bidi_control_indices)}`,
+      `**NFKC-changed:** ${indexList(summary.nfkc_changed_indices)}`,
       `**Page:** ${page} · **Truncated:** ${yesNo(result.truncated)} · **Next offset:** ${result.next_offset ?? 'none (last page)'}`,
     ];
     for (const record of records) lines.push('', ...recordLines(record));

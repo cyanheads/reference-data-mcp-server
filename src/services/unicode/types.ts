@@ -71,6 +71,7 @@ export interface UnicodeSummary {
   code_point_count: number;
   grapheme_cluster_count: number;
   invisible_indices: number[];
+  nfkc_changed_indices: number[];
   utf8_length: number | null;
   utf16_length: number;
   well_formed: boolean;

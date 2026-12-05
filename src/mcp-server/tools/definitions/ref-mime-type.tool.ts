@@ -5,7 +5,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { getMimeService } from '@/services/mime/mime-service.js';
+import { DATASET_VERSION, getMimeService } from '@/services/mime/mime-service.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
 
 const AlternativeSchema = z.object({
@@ -48,6 +48,7 @@ export const refMimeType = tool('ref_mime_type', {
       .describe(
         'Other MIME types that also map to the queried extension, when multiple types share the extension.',
       ),
+    dataset_version: z.string().describe('Bundled MIME database version (mime-db).'),
   }),
 
   errors: [
@@ -77,7 +78,7 @@ export const refMimeType = tool('ref_mime_type', {
         : `No MIME type found for extension "${display}". Check spelling or use the full IANA type string (e.g., "image/jpeg"). Common extensions: js, ts, json, html, css, png, jpg, pdf.`;
       throw ctx.fail('no_match', msg);
     }
-    return result;
+    return { ...result, dataset_version: DATASET_VERSION };
   },
 
   format: (result) => {
@@ -88,6 +89,7 @@ export const refMimeType = tool('ref_mime_type', {
       `**Extensions:** ${result.extensions.length > 0 ? result.extensions.map((e) => `.${e}`).join(', ') : 'N/A'}`,
       `**Compressible:** ${compStr}`,
       `**Source:** ${result.source ?? 'Unknown'}`,
+      `**Dataset:** ${result.dataset_version}`,
     ];
     if (result.alternatives && result.alternatives.length > 0) {
       lines.push('', '**Alternative types for this extension:**');
