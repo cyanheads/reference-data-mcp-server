@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.5.0](changelog/0.5.x/0.5.0.md) — 2026-12-05 · ⚠️ Breaking
+
+Country lookup handles aliases, diacritics, and ambiguous matches; timezone adds GeoNames cities, UTC-default at, and fall-back occurrence; units add 9 custom units and full names; periodic table regenerates from PubChem; HTTP, MIME, Unicode, and dataset versions updated.
+
 ## [0.4.0](changelog/0.4.x/0.4.0.md) — 2026-11-22 · ⚠️ Breaking
 
 Timezone lookup uses complete location names and lists ambiguous matches. Conversion requires an exact IANA ID for ambiguous cities and uses each zone’s historical rules.
