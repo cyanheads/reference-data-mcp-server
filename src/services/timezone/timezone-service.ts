@@ -6,8 +6,49 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { getTimeZones } from '@vvo/tzdb';
+import { readPackageVersion } from '../package-version.js';
 import { TimezoneResolver } from './timezone-resolver.js';
-import type { ConversionResult, DatetimeIssue, TimezoneRecord } from './types.js';
+import type {
+  AmbiguousOccurrence,
+  ConversionOutcome,
+  DatetimeIssue,
+  TimezoneCandidate,
+  TimezoneRecord,
+} from './types.js';
+
+/** Formats the timezone dataset version string from runtime tzdata/ICU versions and `@vvo/tzdb`. */
+export function formatTimezoneDatasetVersion(
+  tzdbVersion: string,
+  versions: Readonly<{ icu?: string; tz?: string }> = process.versions as Readonly<{
+    icu?: string;
+    tz?: string;
+  }>,
+): string {
+  const { tz, icu } = versions;
+  if (tz) return `IANA tzdata ${tz}, @vvo/tzdb ${tzdbVersion}`;
+  if (icu) return `ICU ${icu}, @vvo/tzdb ${tzdbVersion}`;
+  return `@vvo/tzdb ${tzdbVersion}`;
+}
+
+/** Version of the runtime timezone database and bundled `@vvo/tzdb` metadata. */
+export const DATASET_VERSION = formatTimezoneDatasetVersion(readPackageVersion('@vvo/tzdb'));
+
+const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
+const LOCAL_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/;
+
+interface LocalDatetimeParts {
+  day: number;
+  hour: number;
+  minute: number;
+  month: number;
+  second: number;
+  year: number;
+}
+
+interface WallClockInstant {
+  offsetMinutes: number;
+  utcMs: number;
+}
 
 /** Format UTC offset minutes as "+HH:MM" or "-HH:MM" */
 function formatOffset(offsetMinutes: number): string {
@@ -18,6 +59,11 @@ function formatOffset(offsetMinutes: number): string {
     .padStart(2, '0');
   const m = (abs % 60).toString().padStart(2, '0');
   return `${sign}${h}:${m}`;
+}
+
+/** Format a UTC epoch ms timestamp as ISO 8601 without fractional seconds. */
+function formatUtcIso(utcMs: number): string {
+  return new Date(utcMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
 /** Get current UTC offset in minutes for a timezone using Intl */
@@ -33,7 +79,7 @@ function getIntlOffsetMinutes(ianaId: string, at?: Date): number {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).format(date);
 
   // Parse the formatted local time back to a Date
@@ -62,22 +108,47 @@ function formatLocalDatetime(d: Date): string {
   ].join('');
 }
 
+function parseLocalDatetime(datetime: string): LocalDatetimeParts | undefined {
+  const match = LOCAL_DATETIME_RE.exec(datetime);
+  if (!match) return undefined;
+  return {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+    hour: Number(match[4]),
+    minute: Number(match[5]),
+    second: Number(match[6]),
+  };
+}
+
 /**
- * Interpret a local wall-clock datetime as a UTC instant for a given zone, using two-step
- * offset refinement so DST transitions resolve correctly: estimate the offset at the naive
- * instant, then re-read it at the refined instant. Returns the UTC epoch ms and the resolved
- * source-zone offset (minutes). Shared by convert() and the datetime pre-validation so the
- * subtle two-pass logic lives in exactly one place.
+ * Resolve all valid UTC instants for a local wall-clock datetime in a zone, sorted ascending.
+ * Anchors `approx` from the offset at `wallUtcMs`, samples offsets at `approx - 12h`,
+ * `wallUtcMs`, and `approx + 12h` (covering 30m, 60m, and 120m transitions), and retains
+ * each distinct offset whose `u = wallUtcMs - off` round-trips with `offset(u) === off`.
+ * Returns `[]` for spring-forward gaps, 1 instant for ordinary times, and 2 instants
+ * `[earlier, later]` for DST fall-back repeated times.
  */
-function localDatetimeToUtc(
-  c: { year: number; month: number; day: number; hour: number; minute: number; second: number },
-  resolvedTz: string,
-): { utcMs: number; offsetMinutes: number } {
-  const approxUtcMs = Date.UTC(c.year, c.month - 1, c.day, c.hour, c.minute, c.second);
-  const firstOffsetMin = getIntlOffsetMinutes(resolvedTz, new Date(approxUtcMs));
-  const refinedUtcMs = approxUtcMs - firstOffsetMin * 60000;
-  const offsetMinutes = getIntlOffsetMinutes(resolvedTz, new Date(refinedUtcMs));
-  return { utcMs: approxUtcMs - offsetMinutes * 60000, offsetMinutes };
+function resolveWallClockInstants(c: LocalDatetimeParts, resolvedTz: string): WallClockInstant[] {
+  const wallUtcMs = Date.UTC(c.year, c.month - 1, c.day, c.hour, c.minute, c.second);
+  const initialOffsetMin = getIntlOffsetMinutes(resolvedTz, new Date(wallUtcMs));
+  const approxUtcMs = wallUtcMs - initialOffsetMin * 60_000;
+
+  const candidateOffsets = new Set<number>([
+    getIntlOffsetMinutes(resolvedTz, new Date(approxUtcMs - TWELVE_HOURS_MS)),
+    initialOffsetMin,
+    getIntlOffsetMinutes(resolvedTz, new Date(approxUtcMs + TWELVE_HOURS_MS)),
+  ]);
+
+  const instants: WallClockInstant[] = [];
+  for (const offsetMinutes of candidateOffsets) {
+    const utcMs = wallUtcMs - offsetMinutes * 60_000;
+    if (getIntlOffsetMinutes(resolvedTz, new Date(utcMs)) === offsetMinutes) {
+      instants.push({ utcMs, offsetMinutes });
+    }
+  }
+  instants.sort((a, b) => a.utcMs - b.utcMs);
+  return instants;
 }
 
 /** Get timezone abbreviation using Intl */
@@ -123,9 +194,17 @@ export class TimezoneService {
     return id ? this.buildRecord(id) : undefined;
   }
 
-  /** Resolve conversion operands to candidates, including exact numeric UTC offsets. */
+  /** Resolve conversion operands to candidate IANA IDs, including exact numeric UTC offsets. */
   conversionCandidates(query: string): string[] {
     return this.resolver.candidates(query, true);
+  }
+
+  /** Resolve conversion operands with populated country metadata for ambiguity recovery. */
+  conversionCandidateDetails(query: string): TimezoneCandidate[] {
+    return this.resolver.resolveCandidates(query, true).map(({ iana_id, countries }) => ({
+      iana_id,
+      countries: this.byIana.get(iana_id)?.countries ?? countries,
+    }));
   }
 
   /**
@@ -135,19 +214,16 @@ export class TimezoneService {
    *   1. Out-of-range calendar components (e.g. 2026-02-30, month 13, hour 25) — Date.UTC
    *      rolls these over, so round-trip the UTC getters against the parsed components.
    *   2. DST spring-forward gap — a wall-clock instant skipped by the clock jumping forward,
-   *      which never physically occurs in the source zone. Interpret the input, then reformat
-   *      the resulting UTC instant back to local time in the same zone: a gap time round-trips
-   *      to a different wall clock. (Fall-back/ambiguous times round-trip to one of their two
-   *      valid instants and are intentionally allowed — spring-forward gaps only.)
+   *      which never physically occurs in the source zone (0 resolved instants).
    *
    * Returns null when convertible, or a DatetimeIssue for the handler to raise as
    * invalid_datetime. The handler calls this after resolving the source timezone.
    */
   validateConvertibleDatetime(datetime: string, resolvedFromTz: string): DatetimeIssue | null {
-    const match = datetime.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/);
+    const parts = parseLocalDatetime(datetime);
     // Format is enforced by the tool's input schema; a mismatch here has nothing to add.
-    if (!match) return null;
-    const [, year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0] = match.map(Number);
+    if (!parts) return null;
+    const { year, month, day, hour, minute, second } = parts;
 
     // (1) Range / calendar validity — Date.UTC silently normalizes overflow, so compare back.
     const asUtc = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
@@ -165,17 +241,11 @@ export class TimezoneService {
       };
     }
 
-    // (2) DST spring-forward gap — round-trip the interpreted instant back to local time.
-    const { utcMs } = localDatetimeToUtc(
-      { year, month, day, hour, minute, second },
-      resolvedFromTz,
-    );
-    const backOffsetMin = getIntlOffsetMinutes(resolvedFromTz, new Date(utcMs));
-    const roundTrip = formatLocalDatetime(new Date(utcMs + backOffsetMin * 60000));
-    if (roundTrip !== datetime) {
+    // (2) DST spring-forward gap — no valid UTC instant maps to this wall clock in the zone.
+    if (resolveWallClockInstants(parts, resolvedFromTz).length === 0) {
       return {
         message: `Datetime "${datetime}" falls in a daylight-saving spring-forward gap in ${resolvedFromTz} — the clock jumps forward, so this wall-clock time never occurs.`,
-        hint: 'Pick a time outside the skipped hour of the transition (the clock advances an hour, so times within it do not exist).',
+        hint: 'Pick a time outside the skipped transition window (times inside the jump do not exist).',
       };
     }
 
@@ -187,10 +257,11 @@ export class TimezoneService {
     return this.byCountry.get(countryCode.toUpperCase()) ?? [];
   }
 
-  private buildRecord(ianaId: string, at?: Date): TimezoneRecord {
+  private buildRecord(ianaId: string, at?: Date, fallbackCountries?: string[]): TimezoneRecord {
     const date = at ?? new Date();
-    const jan = new Date(date.getFullYear(), 0, 15);
-    const jul = new Date(date.getFullYear(), 6, 15);
+    const year = date.getUTCFullYear();
+    const jan = new Date(Date.UTC(year, 0, 15, 12));
+    const jul = new Date(Date.UTC(year, 6, 15, 12));
     const janOffset = getIntlOffsetMinutes(ianaId, jan);
     const julOffset = getIntlOffsetMinutes(ianaId, jul);
     const standard_offset_minutes = Math.min(janOffset, julOffset);
@@ -207,7 +278,7 @@ export class TimezoneService {
       dst_abbreviation: dst_active ? getIntlAbbreviation(ianaId, date) : null,
       standard_abbreviation: getIntlAbbreviation(ianaId, standardDate),
       major_cities: meta?.cities ?? [],
-      countries: meta?.countries ?? [],
+      countries: meta?.countries ?? fallbackCountries ?? [],
       alternate_names: meta?.alternates ?? [],
     };
   }
@@ -232,8 +303,10 @@ export class TimezoneService {
       }
     }
 
-    const ids = this.resolver.candidates(query);
-    return ids.length > 0 ? ids.map((id) => this.buildRecord(id, at)) : undefined;
+    const candidates = this.resolver.resolveCandidates(query);
+    return candidates.length > 0
+      ? candidates.map(({ iana_id, countries }) => this.buildRecord(iana_id, at, countries))
+      : undefined;
   }
 
   /** Converts using the same resolved IDs the handler used to validate the wall clock. */
@@ -242,29 +315,39 @@ export class TimezoneService {
     resolvedFrom: string,
     resolvedTo: string,
     ctx: Context,
-  ): ConversionResult {
-    ctx.log.debug('Timezone convert', { datetime, fromTz: resolvedFrom, toTz: resolvedTo });
+    occurrence: AmbiguousOccurrence = 'earlier',
+  ): ConversionOutcome {
+    ctx.log.debug('Timezone convert', {
+      datetime,
+      fromTz: resolvedFrom,
+      toTz: resolvedTo,
+      occurrence,
+    });
 
     // Parse the input datetime as local time in the source timezone
     // ISO 8601 local format: "2026-05-24T15:30:00" — format pre-validated by the handler
-    const match = datetime.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/);
-    if (!match) {
+    const parts = parseLocalDatetime(datetime);
+    if (!parts) {
       throw new Error(
         `Datetime "${datetime}" does not match the expected ISO 8601 local format (YYYY-MM-DDTHH:mm:ss).`,
       );
     }
-    const [, year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0] = match.map(Number);
 
-    // Interpret the local datetime in the source timezone as a UTC instant (two-step,
-    // DST-aware). Out-of-range and spring-forward-gap inputs are rejected upstream by the
-    // handler's validateConvertibleDatetime call, so this arithmetic runs on valid input.
-    const { utcMs, offsetMinutes: fromOffsetMin } = localDatetimeToUtc(
-      { year, month, day, hour, minute, second },
-      resolvedFrom,
-    );
+    // Resolve all valid UTC instants for the wall clock (1 ordinary, 2 on DST fall-back).
+    // Out-of-range and spring-forward-gap inputs are rejected upstream by
+    // validateConvertibleDatetime, so at least one instant exists here.
+    const instants = resolveWallClockInstants(parts, resolvedFrom);
+    const earlierInstant = instants[0];
+    if (!earlierInstant) {
+      throw new Error(
+        `Datetime "${datetime}" does not occur in ${resolvedFrom} (DST spring-forward gap).`,
+      );
+    }
+    const laterInstant = instants[1];
+    const selectedInstant = laterInstant && occurrence === 'later' ? laterInstant : earlierInstant;
+
+    const { utcMs, offsetMinutes: fromOffsetMin } = selectedInstant;
     const utcDate = new Date(utcMs);
-
-    // Format source datetime (the input) with its offset
     const fromOffsetStr = formatOffset(fromOffsetMin);
 
     // Format target datetime using Intl
@@ -272,7 +355,7 @@ export class TimezoneService {
     const targetMs = utcMs + toOffsetMin * 60000;
     const targetDate = new Date(targetMs);
 
-    return {
+    const result = {
       source: {
         datetime,
         tz: resolvedFrom,
@@ -283,7 +366,24 @@ export class TimezoneService {
         tz: resolvedTo,
         offset: formatOffset(toOffsetMin),
       },
-      utc_equivalent: utcDate.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      utc_equivalent: formatUtcIso(utcMs),
+    };
+
+    if (!laterInstant) return { result };
+
+    return {
+      result,
+      repeated: {
+        earlier: {
+          offset: formatOffset(earlierInstant.offsetMinutes),
+          utc_equivalent: formatUtcIso(earlierInstant.utcMs),
+        },
+        later: {
+          offset: formatOffset(laterInstant.offsetMinutes),
+          utc_equivalent: formatUtcIso(laterInstant.utcMs),
+        },
+        selected: occurrence,
+      },
     };
   }
 }

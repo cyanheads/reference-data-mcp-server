@@ -12,7 +12,7 @@ import {
   refTimezonesSlashCatchResource,
 } from '@/mcp-server/resources/definitions/ref-timezones.resource.js';
 import { initTimezoneService } from '@/services/timezone/timezone-service.js';
-import { expectSync } from '../test-helpers.js';
+import { expectedTimezoneDatasetVersionPattern, expectSync } from '../test-helpers.js';
 import { createResourceReader, watchResourceFailureLogs } from './read-resource.js';
 
 beforeAll(() => {
@@ -289,7 +289,9 @@ describe('timezone resources through resources/read', () => {
   it('reads a plain IANA ID', async () => {
     const reply = await read('ref://timezones/UTC');
     expect(reply.error).toBeUndefined();
-    expect(JSON.parse(reply.result?.contents[0]?.text ?? '').iana_id).toBe('UTC');
+    const record = JSON.parse(reply.result?.contents[0]?.text ?? '');
+    expect(record.iana_id).toBe('UTC');
+    expect(record.dataset_version).toMatch(expectedTimezoneDatasetVersionPattern());
   });
 
   it('reads an IANA ID whose slash is percent-encoded', async () => {
@@ -328,11 +330,14 @@ describe('timezone resources through resources/read', () => {
     expect(typeof reply.error?.data?.requestId).toBe('string');
   });
 
-  it.each(['New York', '+05:00'])('only reads named IANA IDs, rejecting %s', async (value) => {
-    const reply = await read(`ref://timezones/${encodeURIComponent(value)}`);
-    expect(reply.error?.code).toBe(JsonRpcErrorCode.NotFound);
-    expect(reply.error?.message).toBe(notValid(value));
-  });
+  it.each(['New York', 'Seattle', '+05:00'])(
+    'only reads named IANA IDs, rejecting %s',
+    async (value) => {
+      const reply = await read(`ref://timezones/${encodeURIComponent(value)}`);
+      expect(reply.error?.code).toBe(JsonRpcErrorCode.NotFound);
+      expect(reply.error?.message).toBe(notValid(value));
+    },
+  );
 
   it('answers an unencoded slash with the encoded URI to retry', async () => {
     const reply = await read('ref://timezones/America/New_York');

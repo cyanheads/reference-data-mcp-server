@@ -5,6 +5,13 @@
 
 import type { getTimeZones } from '@vvo/tzdb';
 import { countries } from 'countries-list';
+import {
+  GEONAMES_CITIES,
+  GEONAMES_COUNTRIES,
+  GEONAMES_EXONYMS,
+  GEONAMES_ZONES,
+} from '../../data/geonames-cities.js';
+import type { TimezoneCandidate } from './types.js';
 
 const UTC_ALIASES = new Set(['utc', 'gmt', 'etc/utc', 'etc/gmt']);
 const SIGNED_SHORTHAND = /^(?:gmt|utc)\s*[+-]\s*\d/i;
@@ -20,6 +27,18 @@ function foldLocation(text: string): string {
     .trim();
 }
 
+/** Folds accents, periods, apostrophes, and whitespace while keeping hyphens distinct. */
+function foldCity(text: string): string {
+  return stripMarks(text)
+    .replace(/[.'’‘]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isIsoCountryCode(key: string): boolean {
+  return key.length === 2 && Object.hasOwn(countries, key.toUpperCase());
+}
+
 function locationSegment(id: string): string | undefined {
   const slash = id.lastIndexOf('/');
   return slash === -1 || id.startsWith('Etc/') ? undefined : id.slice(slash + 1).toLowerCase();
@@ -29,6 +48,23 @@ function addCandidate(index: Map<string, Set<string>>, key: string, id: string):
   const existing = index.get(key);
   if (existing) existing.add(id);
   else index.set(key, new Set([id]));
+}
+
+function addGeoCandidate(
+  index: Map<string, Map<string, Set<string>>>,
+  key: string,
+  id: string,
+  countryCode: string,
+): void {
+  if (!key || isIsoCountryCode(key)) return;
+  let byZone = index.get(key);
+  if (!byZone) {
+    byZone = new Map();
+    index.set(key, byZone);
+  }
+  const existing = byZone.get(id);
+  if (existing) existing.add(countryCode);
+  else byZone.set(id, new Set([countryCode]));
 }
 
 /** Recovery for unrecognized queries that plausibly name a country or an offset. */
@@ -50,6 +86,8 @@ export class TimezoneResolver {
   private readonly unaccentedCities = new Map<string, Set<string>>();
   private readonly segments = new Map<string, Set<string>>();
   private readonly locations = new Map<string, Set<string>>();
+  private readonly geoExact = new Map<string, Map<string, Set<string>>>();
+  private readonly geoFolded = new Map<string, Map<string, Set<string>>>();
 
   constructor(rows: ReturnType<typeof getTimeZones>) {
     const runtimeIds = Intl.supportedValuesOf('timeZone');
@@ -85,8 +123,32 @@ export class TimezoneResolver {
         const candidates = members.get(folded) ?? links.get(folded);
         const member = candidates?.size === 1 ? candidates.values().next().value : undefined;
         const id = folded !== primary && member ? (this.exactId(member) ?? name) : name;
-        addCandidate(this.cities, exact, id);
-        addCandidate(this.unaccentedCities, stripMarks(exact), id);
+        if (!isIsoCountryCode(exact)) addCandidate(this.cities, exact, id);
+        const unaccented = stripMarks(exact);
+        if (!isIsoCountryCode(unaccented)) addCandidate(this.unaccentedCities, unaccented, id);
+      }
+    }
+
+    const geoZones = GEONAMES_ZONES.split(';');
+    const geoCountries = GEONAMES_COUNTRIES.split(',');
+    for (const packed of [GEONAMES_CITIES, GEONAMES_EXONYMS]) {
+      if (!packed) continue;
+      for (const row of packed.split(';')) {
+        const [name = '', asciiField = '', ccIdx = '', tzIdx = ''] = row.split('|');
+        const cc = geoCountries[Number.parseInt(ccIdx, 36)];
+        const tz = geoZones[Number.parseInt(tzIdx, 36)];
+        if (!name || !cc || !tz) continue;
+        const exact = name.toLowerCase().normalize('NFC');
+        addGeoCandidate(this.geoExact, exact, tz, cc);
+        addGeoCandidate(this.geoFolded, foldCity(exact), tz, cc);
+        if (asciiField) {
+          addGeoCandidate(
+            this.geoFolded,
+            foldCity(asciiField.toLowerCase().normalize('NFC')),
+            tz,
+            cc,
+          );
+        }
       }
     }
   }
@@ -112,25 +174,39 @@ export class TimezoneResolver {
     return this.cataloguedId(query.toLowerCase()) ?? this.runtimeId(query, false);
   }
 
-  /** Returns the distinct candidates at the strongest exact spelling or location match. */
-  candidates(query: string, allowOffset = false): string[] {
-    if (!query.trim()) return [];
-    const lower = query.toLowerCase();
+  /** Returns distinct candidates with optional GeoNames country codes at the strongest match tier. */
+  resolveCandidates(query: string, allowOffset = false): TimezoneCandidate[] {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const lower = trimmed.toLowerCase();
     const exact = this.cataloguedId(lower);
-    if (exact) return [exact];
+    if (exact) return [{ iana_id: exact, countries: [] }];
 
     const normalized = lower.normalize('NFC');
     const cities = this.cities.get(normalized) ?? this.unaccentedCities.get(stripMarks(normalized));
-    if (cities) return [...cities].sort();
+    if (cities) return [...cities].sort().map((iana_id) => ({ iana_id, countries: [] }));
     const segment = this.segments.get(lower);
-    if (segment) return [...segment].sort();
+    if (segment) return [...segment].sort().map((iana_id) => ({ iana_id, countries: [] }));
     const location = this.locations.get(foldLocation(lower));
     // The folded fallback is useful only for a distinct location, e.g. "St. Lucia".
-    if (location?.size === 1) return [...location];
+    if (location?.size === 1) return [...location].map((iana_id) => ({ iana_id, countries: [] }));
+
+    // GeoNames fallback tier: runs after tzdb/IANA tiers so no existing city regresses.
+    const geo = this.geoExact.get(normalized) ?? this.geoFolded.get(foldCity(normalized));
+    if (geo) {
+      return [...geo.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([iana_id, countrySet]) => ({ iana_id, countries: [...countrySet].sort() }));
+    }
 
     // Standalone legacy links can share a place name, e.g. Kwajalein. Keep exact place
     // matches ahead of aliases that the existing catalog did not recognize as IDs.
-    const id = this.runtimeId(query, allowOffset);
-    return id ? [id] : [];
+    const id = this.runtimeId(trimmed, allowOffset);
+    return id ? [{ iana_id: id, countries: [] }] : [];
+  }
+
+  /** Returns the distinct candidate IANA IDs at the strongest exact spelling or location match. */
+  candidates(query: string, allowOffset = false): string[] {
+    return this.resolveCandidates(query, allowOffset).map((c) => c.iana_id);
   }
 }

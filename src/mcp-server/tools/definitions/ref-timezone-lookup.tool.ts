@@ -6,8 +6,57 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { timezoneRecovery } from '@/services/timezone/timezone-resolver.js';
-import { getTimezoneService } from '@/services/timezone/timezone-service.js';
+import { DATASET_VERSION, getTimezoneService } from '@/services/timezone/timezone-service.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
+
+const ISO_AT_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:([Zz])|([+-])(\d{2}):?(\d{2}))?)?$/;
+
+/**
+ * Strictly parses ISO 8601 date (`YYYY-MM-DD`) or datetime
+ * (`YYYY-MM-DD[T ]HH:mm[:ss[.sss]][Z|±HH:MM|±HHMM]`), interpreting offset-free values as UTC
+ * and rejecting calendar/time/offset overflows and non-ISO strings regardless of host `TZ`.
+ */
+function parseIsoAt(raw: string): Date | undefined {
+  const trimmed = raw.trim();
+  if (trimmed.length > 40) return undefined;
+  const match = ISO_AT_RE.exec(trimmed);
+  if (!match) return undefined;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = match[4] !== undefined ? Number(match[4]) : 0;
+  const minute = match[5] !== undefined ? Number(match[5]) : 0;
+  const second = match[6] !== undefined ? Number(match[6]) : 0;
+  const ms = match[7] !== undefined ? Number(match[7].slice(0, 3).padEnd(3, '0')) : 0;
+
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    return undefined;
+  }
+
+  const wall = new Date(0);
+  wall.setUTCFullYear(year, month - 1, day);
+  wall.setUTCHours(hour, minute, second, ms);
+  if (
+    wall.getUTCFullYear() !== year ||
+    wall.getUTCMonth() !== month - 1 ||
+    wall.getUTCDate() !== day
+  ) {
+    return undefined;
+  }
+
+  let offsetMinutes = 0;
+  if (match[9] !== undefined) {
+    const offHour = Number(match[10]);
+    const offMin = Number(match[11]);
+    if (offHour > 23 || offMin > 59) return undefined;
+    offsetMinutes = (match[9] === '+' ? 1 : -1) * (offHour * 60 + offMin);
+  }
+
+  const parsed = new Date(wall.getTime() - offsetMinutes * 60_000);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+}
 
 const TimezoneRecordSchema = z.object({
   iana_id: z.string().describe('IANA timezone identifier (e.g., "America/New_York").'),
@@ -52,7 +101,7 @@ export const refTimezoneLookup = tool('ref_timezone_lookup', {
       .string()
       .optional()
       .describe(
-        'ISO 8601 datetime to evaluate timezone state at a specific moment (e.g., "2026-01-15T12:00:00"). Defaults to current time.',
+        'ISO 8601 date or datetime to evaluate timezone state at a specific moment (e.g., "2026-01-15", "2026-01-15T12:00:00Z", or "2026-01-15T12:00:00+02:00"). Offset-free values are treated as UTC. Defaults to current time.',
       ),
   }),
 
@@ -65,6 +114,9 @@ export const refTimezoneLookup = tool('ref_timezone_lookup', {
     evaluated_at: z
       .string()
       .describe('ISO 8601 UTC datetime at which timezone state was evaluated.'),
+    dataset_version: z
+      .string()
+      .describe('Runtime timezone database and bundled @vvo/tzdb dataset version.'),
   }),
 
   errors: [
@@ -80,24 +132,20 @@ export const refTimezoneLookup = tool('ref_timezone_lookup', {
       reason: 'invalid_at',
       severity: 'notice',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'The at parameter is not a valid ISO 8601 datetime string.',
-      recovery: 'Use ISO 8601 format, e.g., "2026-01-15T12:00:00" or "2026-01-15T12:00:00Z".',
+      when: 'The at parameter is not a valid ISO 8601 date or datetime string.',
+      recovery:
+        'Use ISO 8601 format such as "2026-01-15", "2026-01-15T12:00:00", "2026-01-15T12:00:00Z", or "2026-01-15T12:00:00+02:00". Offset-free values are treated as UTC.',
     },
   ],
 
   handler(input, ctx) {
     let atDate: Date | undefined;
     if (input.at?.trim()) {
-      const parsed = new Date(input.at);
-      // Date accepts February 30 by rolling into March. Check the written day before applying its offset.
-      const calendarDate = /^\s*((?:\d{4}|[+-]\d{6})-\d{2}-\d{2})(?=[T\s]|$)/i.exec(input.at)?.[1];
-      const rolledOver =
-        calendarDate !== undefined &&
-        new Date(`${calendarDate}T00:00:00Z`).getUTCDate() !== Number(calendarDate.slice(-2));
-      if (Number.isNaN(parsed.getTime()) || rolledOver) {
+      const parsed = parseIsoAt(input.at);
+      if (!parsed) {
         throw ctx.fail(
           'invalid_at',
-          `Invalid at value "${escapeCallerText(input.at)}". Use ISO 8601 format, e.g., "2026-01-15T12:00:00Z".`,
+          `Invalid at value "${escapeCallerText(input.at)}". Use ISO 8601 format, e.g., "2026-01-15T12:00:00Z" (offset-free values are treated as UTC).`,
         );
       }
       atDate = parsed;
@@ -124,11 +172,16 @@ export const refTimezoneLookup = tool('ref_timezone_lookup', {
     return {
       timezones,
       evaluated_at: (atDate ?? new Date()).toISOString(),
+      dataset_version: DATASET_VERSION,
     };
   },
 
   format: (result) => {
-    const lines: string[] = [`**Evaluated at:** ${result.evaluated_at}`, ''];
+    const lines: string[] = [
+      `**Evaluated at:** ${result.evaluated_at}`,
+      `**Dataset:** ${result.dataset_version}`,
+      '',
+    ];
     for (const tz of result.timezones) {
       const dstStr = tz.dst_active ? `Yes (${tz.dst_abbreviation ?? ''})` : `No`;
       lines.push(`## ${tz.iana_id}`);

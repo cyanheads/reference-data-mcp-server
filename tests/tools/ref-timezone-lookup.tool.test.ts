@@ -3,12 +3,14 @@
  * @module tests/tools/ref-timezone-lookup.tool.test
  */
 
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { refTimezoneLookup } from '@/mcp-server/tools/definitions/ref-timezone-lookup.tool.js';
 import { getTimezoneService, initTimezoneService } from '@/services/timezone/timezone-service.js';
-import { expectText } from '../test-helpers.js';
+import { expectedTimezoneDatasetVersionPattern, expectText } from '../test-helpers.js';
 
 beforeAll(() => {
   initTimezoneService();
@@ -24,6 +26,36 @@ function cpuMicrosPerCall(fn: () => void, calls: number, rounds = 3): number {
     least = Math.min(least, (used.user + used.system) / calls);
   }
   return least;
+}
+
+const LINEAR_BASE_CHARS = 5_000;
+const LINEAR_MAX_CHARS = 320_000;
+
+/** Asserts CPU cost grows linearly from 5k to 320k chars, optionally bounding the 320k cost. */
+function expectLinearCpuCost(
+  make: (size: number) => string,
+  run: (input: string) => void,
+  maxMicros?: number,
+): void {
+  const base = make(LINEAR_BASE_CHARS);
+  for (let size = LINEAR_BASE_CHARS * 2; size <= LINEAR_MAX_CHARS; size *= 2) {
+    const input = make(size);
+    const multiple = size / LINEAR_BASE_CHARS;
+    let growth = Number.POSITIVE_INFINITY;
+    for (let pair = 0; pair < 3; pair++) {
+      const baseCost = cpuMicrosPerCall(() => run(base), 2 * multiple);
+      const sizeCost = cpuMicrosPerCall(() => run(input), 2);
+      growth = Math.min(growth, sizeCost / baseCost);
+    }
+    expect(
+      growth,
+      `${size} chars cost ${growth.toFixed(1)}x the ${LINEAR_BASE_CHARS}-char input`,
+    ).toBeLessThan(4 * multiple);
+  }
+  if (maxMicros !== undefined) {
+    const longest = make(LINEAR_MAX_CHARS);
+    expect(cpuMicrosPerCall(() => run(longest), 2)).toBeLessThan(maxMicros);
+  }
 }
 
 describe('refTimezoneLookup', () => {
@@ -250,6 +282,7 @@ describe('refTimezoneLookup', () => {
         },
       ],
       evaluated_at: '2026-07-15T12:00:00.000Z',
+      dataset_version: 'IANA tzdata 2026e, @vvo/tzdb 6.209.0',
     };
     const blocks = refTimezoneLookup.format!(output);
     const text = expectText(blocks);
@@ -262,6 +295,7 @@ describe('refTimezoneLookup', () => {
       '**Major cities:** New York, Boston, Baltimore, Miami, Atlanta, Philadelphia',
     );
     expect(text).toContain('2026-07-15');
+    expect(text).toContain('**Dataset:** IANA tzdata 2026e, @vvo/tzdb 6.209.0');
   });
 
   it('formats multiple timezones for country lookup', () => {
@@ -289,6 +323,7 @@ describe('refTimezoneLookup', () => {
         },
       ],
       evaluated_at: '2026-01-15T12:00:00.000Z',
+      dataset_version: 'IANA tzdata 2026e, @vvo/tzdb 6.209.0',
     };
     const blocks = refTimezoneLookup.format!(output);
     const text = expectText(blocks);
@@ -446,9 +481,7 @@ describe('TimezoneService.conversionCandidates — location names written with s
     'NY',
     'North Dakota', // a middle segment spanning several zones
     'Eastern',
-    'Saint Paul',
     'Ho Chi', // the location step matches whole names only
-    'Seattle',
     'Honol',
     'Reykj',
     'Auckl',
@@ -501,9 +534,6 @@ describe('TimezoneService.conversionCandidates — accented tzdb cities typed wi
 });
 
 describe('TimezoneService.conversionCandidates — cost on long unmatched text', () => {
-  const BASE_CHARS = 5_000;
-  const MAX_CHARS = 320_000;
-
   it.each([
     ['a digit run', (n: number) => '1'.repeat(n)],
     ['one long line ending in a break', (n: number) => `${'x'.repeat(n)}\ny`],
@@ -515,25 +545,353 @@ describe('TimezoneService.conversionCandidates — cost on long unmatched text',
     'grows linearly over %s',
     (_shape, make) => {
       const svc = getTimezoneService();
-      const base = make(BASE_CHARS);
       // Unmatched text runs every resolver step, the accent and separator fold included.
-      expect(svc.conversionCandidates(base)).toEqual([]);
-      for (let size = BASE_CHARS * 2; size <= MAX_CHARS; size *= 2) {
-        const input = make(size);
-        const multiple = size / BASE_CHARS;
-        let growth = Number.POSITIVE_INFINITY;
-        for (let pair = 0; pair < 3; pair++) {
-          const baseCost = cpuMicrosPerCall(() => svc.conversionCandidates(base), 2 * multiple);
-          const sizeCost = cpuMicrosPerCall(() => svc.conversionCandidates(input), 2);
-          growth = Math.min(growth, sizeCost / baseCost);
-        }
-        expect(
-          growth,
-          `${size} chars cost ${growth.toFixed(1)}x the ${BASE_CHARS}-char input`,
-        ).toBeLessThan(4 * multiple);
+      expect(svc.conversionCandidates(make(LINEAR_BASE_CHARS))).toEqual([]);
+      expectLinearCpuCost(make, (input) => svc.conversionCandidates(input), 100_000);
+    },
+    0,
+  );
+});
+
+describe('refTimezoneLookup — strict ISO 8601 UTC-default at parsing (#65)', () => {
+  it('evaluates offset-free, date-only, explicit-offset, and year-boundary at identically across TZ', async () => {
+    const repoRoot = resolve(import.meta.dirname, '../..');
+    const isBun = 'bun' in process.versions;
+    const cases = [
+      { query: 'America/New_York', at: '2026-03-08T03:00:00' },
+      { query: 'America/New_York', at: '2026-03-08' },
+      { query: 'America/New_York', at: '2026-03-08T03:00' },
+      { query: 'America/New_York', at: '2026-03-08T03:00:00.500' },
+      { query: 'America/New_York', at: '2026-03-08 03:00:00' },
+      { query: 'America/New_York', at: '2026-03-08T03:00:00Z' },
+      { query: 'America/New_York', at: '2026-03-08T05:00:00+02:00' },
+      { query: 'America/New_York', at: '2026-03-07T22:00:00-0500' },
+      { query: 'America/New_York', at: '2026-01-01T00:30:00Z' },
+    ];
+    type TzProbeResult = {
+      tzOffset: number;
+      results: Array<{
+        evaluated_at: string;
+        timezones: Array<{
+          current_offset_hours: number;
+          dst_active: boolean;
+          standard_offset_hours: number;
+        }>;
+      }>;
+    };
+
+    const runWithTz = async (tz: string): Promise<TzProbeResult> => {
+      if (isBun) {
+        const probeCode = `
+          import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+          import { refTimezoneLookup } from './src/mcp-server/tools/definitions/ref-timezone-lookup.tool.ts';
+          import { initTimezoneService } from './src/services/timezone/timezone-service.ts';
+          initTimezoneService();
+          const tzOffset = new Date(2026, 0, 1).getTimezoneOffset();
+          const cases = ${JSON.stringify(cases)};
+          const results = [];
+          for (const args of cases) {
+            const res = await runToolContract(refTimezoneLookup, args);
+            results.push(res.structuredContent);
+          }
+          console.log(JSON.stringify({ tzOffset, results }));
+        `;
+        const out = execFileSync(process.execPath, ['-e', probeCode], {
+          cwd: repoRoot,
+          env: { ...process.env, TZ: tz },
+          encoding: 'utf8',
+        });
+        return JSON.parse(out.trim()) as TzProbeResult;
       }
-      const longest = make(MAX_CHARS);
-      expect(cpuMicrosPerCall(() => svc.conversionCandidates(longest), 2)).toBeLessThan(100_000);
+
+      const prevTz = process.env['TZ'];
+      process.env['TZ'] = tz;
+      try {
+        const tzOffset = new Date(2026, 0, 1).getTimezoneOffset();
+        const results = [];
+        for (const args of cases) {
+          const res = await runToolContract(refTimezoneLookup, args);
+          results.push(res.structuredContent);
+        }
+        return { tzOffset, results } as TzProbeResult;
+      } finally {
+        if (prevTz === undefined) delete process.env['TZ'];
+        else process.env['TZ'] = prevTz;
+      }
+    };
+
+    const la = await runWithTz('America/Los_Angeles');
+    const utc = await runWithTz('UTC');
+    // Confirm host TZ genuinely shifted between evaluations.
+    expect(la.tzOffset).toBe(480);
+    expect(utc.tzOffset).toBe(0);
+    expect(la.results).toEqual(utc.results);
+    expect(la.results[0]).toMatchObject({
+      evaluated_at: '2026-03-08T03:00:00.000Z',
+      timezones: [{ current_offset_hours: -5, dst_active: false, standard_offset_hours: -5 }],
+    });
+    expect(la.results[1]?.evaluated_at).toBe('2026-03-08T00:00:00.000Z');
+    expect(la.results[2]?.evaluated_at).toBe('2026-03-08T03:00:00.000Z');
+    expect(la.results[3]?.evaluated_at).toBe('2026-03-08T03:00:00.500Z');
+    expect(la.results[4]?.evaluated_at).toBe('2026-03-08T03:00:00.000Z');
+    expect(la.results[5]?.evaluated_at).toBe('2026-03-08T03:00:00.000Z');
+    expect(la.results[6]?.evaluated_at).toBe('2026-03-08T03:00:00.000Z');
+    expect(la.results[7]?.evaluated_at).toBe('2026-03-08T03:00:00.000Z');
+    expect(la.results[8]?.evaluated_at).toBe('2026-01-01T00:30:00.000Z');
+  });
+
+  it.each([
+    ['2026-03-08', '2026-03-08T00:00:00.000Z', -5, false],
+    ['2026-03-08T03:00', '2026-03-08T03:00:00.000Z', -5, false],
+    ['2026-03-08T03:00:00', '2026-03-08T03:00:00.000Z', -5, false],
+    ['2026-03-08T03:00:00.500', '2026-03-08T03:00:00.500Z', -5, false],
+    ['2026-03-08 03:00:00', '2026-03-08T03:00:00.000Z', -5, false],
+    ['2026-03-08T03:00:00Z', '2026-03-08T03:00:00.000Z', -5, false],
+    ['2026-03-08T05:00:00+02:00', '2026-03-08T03:00:00.000Z', -5, false],
+    ['2026-03-07T22:00:00-0500', '2026-03-08T03:00:00.000Z', -5, false],
+    ['2026-01-01T00:30:00Z', '2026-01-01T00:30:00.000Z', -5, false],
+  ])(
+    'parses %s as %s deterministically on both surfaces',
+    async (at, evaluatedAt, offsetHours, dstActive) => {
+      const result = await runToolContract(refTimezoneLookup, {
+        query: 'America/New_York',
+        at,
+      });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        evaluated_at: evaluatedAt,
+        timezones: [
+          {
+            iana_id: 'America/New_York',
+            current_offset_hours: offsetHours,
+            dst_active: dstActive,
+          },
+        ],
+      });
+      expect(expectText(result.content)).toContain(`**Evaluated at:** ${evaluatedAt}`);
+    },
+  );
+
+  it.each([
+    '2026-02-30T12:00:00',
+    '2026-02-29T12:00:00',
+    '2026-03-08T25:00:00',
+    '2026-03-08T12:60:00',
+    '2026-03-08T12:00:60',
+    '2026-03-08T12:00:00+25:00',
+    '2026-03-08T12:00:00+02:60',
+    '2026-03-08Z',
+    'March 8, 2026 03:00:00',
+    '2026/03/08',
+    '2026-3-8',
+  ])('rejects overflow or non-ISO at value %j as invalid_at', async (at) => {
+    const result = await runToolContract(refTimezoneLookup, { query: 'America/New_York', at });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: { reason: 'invalid_at' },
+      },
+    });
+    expect(expectText(result.content)).toContain('invalid_at');
+  });
+});
+
+describe('refTimezoneLookup — GeoNames city fallback (#67)', () => {
+  it.each([
+    ['Seattle', ['America/Los_Angeles'], ['US']],
+    ['Washington', ['America/New_York'], ['US']],
+    ['Boston', ['America/New_York'], ['US']],
+    ['Atlanta', ['America/New_York'], ['US']],
+    ['Miami', ['America/New_York'], ['US']],
+    ['Las Vegas', ['America/Los_Angeles'], ['US']],
+    ['Portland', ['America/Los_Angeles'], ['US']],
+    ['Minneapolis', ['America/Chicago'], ['US']],
+    ['Salt Lake City', ['America/Denver'], ['US']],
+    ['Austin', ['America/Chicago'], ['US']],
+    ['New Delhi', ['Asia/Kolkata'], ['IN']],
+    ['Bangalore', ['Asia/Kolkata'], ['IN']],
+    ['Chennai', ['Asia/Kolkata'], ['IN']],
+    ['Pune', ['Asia/Kolkata'], ['IN']],
+    ['Frankfurt', ['Europe/Berlin'], ['DE']],
+    ['Edinburgh', ['Europe/London'], ['GB']],
+    ['Shenzhen', ['Asia/Shanghai'], ['CN']],
+    ['Odesa', ['Europe/Kyiv'], ['UA']],
+    ['Vitebsk', ['Europe/Minsk'], ['BY']],
+    ['Shihezi', ['Asia/Shanghai'], ['CN']],
+    ['Korla', ['Asia/Shanghai'], ['CN']],
+    ['Aqsu', ['Asia/Shanghai'], ['CN']],
+    ['Saint Paul', ['America/Chicago'], ['US']],
+    ['Cologne', ['Europe/Berlin'], ['DE']],
+    ['Seville', ['Europe/Madrid'], ['ES']],
+    ['Hanover', ['Europe/Berlin'], ['DE']],
+    ['Ghent', ['Europe/Brussels'], ['BE']],
+    ['Chittagong', ['Asia/Dhaka'], ['BD']],
+    ['Mecca', ['Asia/Riyadh'], ['SA']],
+    ['Medina', ['Asia/Riyadh'], ['SA']],
+    ['Marrakech', ['Africa/Casablanca'], ['MA']],
+    ['Quebec City', ['America/Toronto'], ['CA']],
+    // Non-primary tzdb group zone populated with matched GeoNames country code
+    ['Grand Rapids', ['America/Detroit'], ['US']],
+  ] as const)('resolves %s to %j with countries %j', async (query, ids, countries) => {
+    const result = await runToolContract(refTimezoneLookup, {
+      query,
+      at: '2026-01-15T12:00:00Z',
+    });
+    expect(result.isError).toBeFalsy();
+    const output = refTimezoneLookup.output!.parse(result.structuredContent);
+    expect(output.timezones.map((r) => r.iana_id)).toEqual(ids);
+    expect(output.timezones[0]!.countries).toEqual(countries);
+    const text = expectText(result.content);
+    expect(text).toContain(`## ${ids[0]}\n`);
+    expect(text).toContain(`**Countries:** ${countries.join(', ')}`);
+  });
+
+  it.each([
+    [
+      'St Petersburg',
+      [
+        { iana_id: 'America/New_York', countries: ['US'] },
+        { iana_id: 'Europe/Moscow', countries: ['RU'] },
+      ],
+    ],
+    [
+      'St. Petersburg',
+      [
+        { iana_id: 'America/New_York', countries: ['US'] },
+        { iana_id: 'Europe/Moscow', countries: ['RU'] },
+      ],
+    ],
+    [
+      'Springfield',
+      [
+        { iana_id: 'America/Chicago', countries: ['US'] },
+        { iana_id: 'America/New_York', countries: ['US'] },
+      ],
+    ],
+    [
+      'Cambridge',
+      [
+        { iana_id: 'America/New_York', countries: ['US'] },
+        { iana_id: 'America/Toronto', countries: ['CA'] },
+        { iana_id: 'Europe/London', countries: ['GB'] },
+      ],
+    ],
+    [
+      'Richmond',
+      [
+        { iana_id: 'America/Los_Angeles', countries: ['US'] },
+        { iana_id: 'America/New_York', countries: ['US'] },
+        { iana_id: 'America/Vancouver', countries: ['CA'] },
+      ],
+    ],
+  ] as const)(
+    'returns all zones and populated countries for ambiguous %s',
+    async (query, expected) => {
+      const result = await runToolContract(refTimezoneLookup, {
+        query,
+        at: '2026-01-15T12:00:00Z',
+      });
+      expect(result.isError).toBeFalsy();
+      const output = refTimezoneLookup.output!.parse(result.structuredContent);
+      expect(output.timezones.map((r) => ({ iana_id: r.iana_id, countries: r.countries }))).toEqual(
+        expected,
+      );
+      const text = expectText(result.content);
+      for (const item of expected) {
+        expect(text).toContain(`## ${item.iana_id}\n`);
+      }
+    },
+  );
+
+  it('keeps existing tzdb/IANA cities unambiguous and rejects ISO country codes in iana mode (#48)', async () => {
+    for (const [query, expected] of [
+      ['London', ['Europe/London']],
+      ['Madrid', ['Europe/Madrid']],
+      ['Athens', ['Europe/Athens']],
+      ['Barcelona', ['Europe/Madrid']],
+      ['Vancouver', ['America/Vancouver']],
+      ['San Jose', ['America/Los_Angeles']],
+      ['San José', ['America/Costa_Rica']],
+      ['Montréal', ['America/Montreal']],
+      ['Canberra', ['Australia/Canberra']],
+      ['Kingston', ['America/Jamaica', 'Pacific/Norfolk']],
+      ['Jamaica', ['America/Jamaica']],
+    ] as const) {
+      expect(getTimezoneService().conversionCandidates(query)).toEqual(expected);
+    }
+
+    // BO is Bolivia's ISO country code, not Sierra Leone's city Bo (#48)
+    const boAuto = await runToolContract(refTimezoneLookup, {
+      query: 'BO',
+      at: '2026-01-15T12:00:00Z',
+    });
+    expect(boAuto.isError).toBeFalsy();
+    expect(refTimezoneLookup.output!.parse(boAuto.structuredContent).timezones[0]!.iana_id).toBe(
+      'America/La_Paz',
+    );
+
+    const boIana = await runToolContract(refTimezoneLookup, { query: 'BO', by: 'iana' });
+    expect(boIana.isError).toBe(true);
+    expect(boIana.structuredContent).toMatchObject({
+      error: {
+        data: { reason: 'no_match', recovery: { hint: expect.stringContaining('country') } },
+      },
+    });
+
+    // SE is Sweden's ISO country code, not accent-stripped "Sé" (Asia/Macau); exact "Sé" still resolves
+    const seIana = await runToolContract(refTimezoneLookup, { query: 'SE', by: 'iana' });
+    expect(seIana.isError).toBe(true);
+    expect(seIana.structuredContent).toMatchObject({
+      error: {
+        data: { reason: 'no_match', recovery: { hint: expect.stringContaining('country') } },
+      },
+    });
+    expect(getTimezoneService().conversionCandidates('Sé')).toEqual(['Asia/Macau']);
+  });
+
+  it('resolves whitespace-padded tzdb cities through the primary tier instead of falling through to GeoNames', () => {
+    expect(getTimezoneService().conversionCandidates('  Kingston  ')).toEqual([
+      'America/Jamaica',
+      'Pacific/Norfolk',
+    ]);
+  });
+
+  it('exposes dataset_version at response root (not per item) on structuredContent and content (#71)', async () => {
+    const result = await runToolContract(refTimezoneLookup, {
+      query: 'America/New_York',
+      at: '2026-01-15T12:00:00Z',
+    });
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as {
+      timezones: Array<Record<string, unknown>>;
+      dataset_version?: string;
+    };
+    expect(sc.dataset_version).toMatch(expectedTimezoneDatasetVersionPattern());
+    for (const item of sc.timezones) {
+      expect('dataset_version' in item).toBe(false);
+    }
+    expect(expectText(result.content)).toContain(`**Dataset:** ${sc.dataset_version}`);
+  });
+});
+
+describe('refTimezoneLookup — linear-time cost on pathological at strings (#65)', () => {
+  it.each([
+    ['repeated ISO prefix', (n: number) => '2026-03-08T03:00:00'.repeat(Math.ceil(n / 19))],
+    ['leading/trailing CRLF whitespace', (n: number) => `2026-03-08${'  \r\n'.repeat(n / 4)}!`],
+    ['nested punctuation and digits', (n: number) => `${'§1 x'.repeat(n / 4)}\ny`],
+  ])(
+    'rejects %s in linear time',
+    (_shape, make) => {
+      const ctx = createMockContext({ errors: refTimezoneLookup.errors });
+      const runInvalid = (at: string) => {
+        try {
+          refTimezoneLookup.handler({ query: 'UTC', by: 'iana', at }, ctx);
+        } catch {
+          // expected invalid_at
+        }
+      };
+      runInvalid(make(LINEAR_BASE_CHARS));
+      expectLinearCpuCost(make, runInvalid);
     },
     0,
   );

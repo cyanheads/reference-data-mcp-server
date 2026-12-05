@@ -5,7 +5,7 @@
 
 import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { getTimezoneService } from '@/services/timezone/timezone-service.js';
+import { DATASET_VERSION, getTimezoneService } from '@/services/timezone/timezone-service.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
 
 function unencodedSlash(ianaId: string) {
@@ -117,6 +117,9 @@ export const refTimezonesResource = resource('ref://timezones/{iana_id}', {
     major_cities: z.array(z.string()).describe('Major cities in this timezone.'),
     countries: z.array(z.string()).describe('ISO alpha-2 country codes observing this timezone.'),
     evaluated_at: z.string().describe('ISO 8601 UTC datetime at which the offset was evaluated.'),
+    dataset_version: z
+      .string()
+      .describe('Runtime timezone database and bundled @vvo/tzdb dataset version.'),
   }),
 
   errors: [
@@ -145,6 +148,7 @@ export const refTimezonesResource = resource('ref://timezones/{iana_id}', {
     return {
       ...record,
       evaluated_at: new Date().toISOString(),
+      dataset_version: DATASET_VERSION,
     };
   },
 });

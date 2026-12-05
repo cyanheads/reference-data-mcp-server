@@ -5,14 +5,16 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { timezoneRecovery } from '@/services/timezone/timezone-resolver.js';
-import { getTimezoneService } from '@/services/timezone/timezone-service.js';
+import { DATASET_VERSION, getTimezoneService } from '@/services/timezone/timezone-service.js';
+import type { AmbiguousOccurrence } from '@/services/timezone/types.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
 
 export const refTimezoneConvert = tool('ref_timezone_convert', {
   title: 'Timezone Conversion',
   description:
-    'Convert a local datetime from one timezone to another. Takes a local time string (no UTC offset, e.g., "2026-05-24T15:30:00") interpreted as local time in the source timezone, returns the equivalent local time in the target timezone. Shows both UTC offsets so DST transitions are visible. Accepts full IANA IDs (e.g., "Asia/Tokyo") or unambiguous city names (e.g., "Tokyo").',
+    'Convert a local datetime from one timezone to another. Takes a local time string (no UTC offset, e.g., "2026-05-24T15:30:00") interpreted as local time in the source timezone, returns the equivalent local time in the target timezone. Shows both UTC offsets so DST transitions are visible. For local times repeated during DST fall-back, defaults to the "earlier" occurrence and emits a notice naming both instants; pass occurrence: "later" to select the second instant. Accepts full IANA IDs (e.g., "Asia/Tokyo") or unambiguous city names (e.g., "Tokyo").',
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
@@ -35,7 +37,24 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
       .describe(
         'Target IANA timezone ID or unambiguous city name (e.g., "America/New_York" or "New York").',
       ),
+    occurrence: z
+      .enum(['earlier', 'later'])
+      .default('earlier')
+      .describe(
+        'Instant to use when datetime repeats during DST fall-back ("earlier" or "later"). Ignored for non-repeated times.',
+      ),
   }),
+
+  inputAliases: {
+    time: 'datetime',
+    local_time: 'datetime',
+    source_tz: 'from_tz',
+    source_timezone: 'from_tz',
+    from_timezone: 'from_tz',
+    target_tz: 'to_tz',
+    target_timezone: 'to_tz',
+    to_timezone: 'to_tz',
+  },
 
   output: z.object({
     source: z
@@ -57,7 +76,25 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
     utc_equivalent: z
       .string()
       .describe('The UTC equivalent of the input datetime (ISO 8601 with Z suffix).'),
+    dataset_version: z
+      .string()
+      .describe('Runtime timezone database and bundled @vvo/tzdb dataset version.'),
   }),
+
+  enrichment: {
+    notice: z
+      .string()
+      .optional()
+      .describe(
+        'Present only when datetime repeats during a DST fall-back transition. Names the selected occurrence, both valid offsets and UTC instants, and how to select the other occurrence.',
+      ),
+  },
+
+  enrichmentTrailer: {
+    notice: {
+      render: (notice) => (notice === undefined ? '' : `> ${escapeMarkdownInline(notice)}`),
+    },
+  },
 
   errors: [
     {
@@ -73,7 +110,7 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
       code: JsonRpcErrorCode.ValidationError,
       when: 'Datetime has out-of-range calendar components (e.g. month 13, February 30) or falls in a daylight-saving spring-forward gap that never occurs in the source timezone. (Malformed format is rejected by the input schema.)',
       recovery:
-        'Use a real calendar date and 24-hour time; if the moment is during a spring-forward transition, choose a time outside the skipped hour.',
+        'Use a real calendar date and 24-hour time; if the moment is during a spring-forward transition, choose a time outside the skipped transition window.',
     },
   ],
 
@@ -82,19 +119,24 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
     // semantic convertibility: timezones first, then calendar range + DST-gap.
     const svc = getTimezoneService();
     const resolveOperand = (query: string, side: 'source' | 'target'): string => {
-      const candidates = svc.conversionCandidates(query);
-      const [id] = candidates;
-      if (candidates.length > 1) {
+      const details = svc.conversionCandidateDetails(query);
+      const [first] = details;
+      if (details.length > 1) {
+        const candidates = details.map((d) => d.iana_id);
+        const labeled = details.map((d) =>
+          d.countries.length > 0 ? `${d.iana_id} (${d.countries.join('/')})` : d.iana_id,
+        );
         throw ctx.fail(
           'invalid_timezone',
           `Ambiguous ${side} timezone "${escapeCallerText(query)}".`,
           {
             candidates,
-            recovery: { hint: `Use an exact IANA ID from: ${candidates.join(', ')}.` },
+            candidate_details: details,
+            recovery: { hint: `Use an exact IANA ID from: ${labeled.join(', ')}.` },
           },
         );
       }
-      if (id !== undefined) return id;
+      if (first !== undefined) return first.iana_id;
       const hint = timezoneRecovery(query);
       const message = `Unrecognized ${side} timezone "${escapeCallerText(query)}".`;
       throw ctx.fail(
@@ -111,7 +153,20 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
     if (dtIssue) {
       throw ctx.fail('invalid_datetime', dtIssue.message, { recovery: { hint: dtIssue.hint } });
     }
-    return svc.convert(input.datetime, resolvedFrom, resolvedTo, ctx);
+    const { result, repeated } = svc.convert(
+      input.datetime,
+      resolvedFrom,
+      resolvedTo,
+      ctx,
+      input.occurrence,
+    );
+    if (repeated) {
+      const other: AmbiguousOccurrence = repeated.selected === 'earlier' ? 'later' : 'earlier';
+      ctx.enrich.notice(
+        `Repeated local time during DST fall-back in ${resolvedFrom}: used ${repeated.selected} occurrence (earlier: UTC${repeated.earlier.offset} / ${repeated.earlier.utc_equivalent}; later: UTC${repeated.later.offset} / ${repeated.later.utc_equivalent}). Pass occurrence: "${other}" to select the ${other} instant.`,
+      );
+    }
+    return { ...result, dataset_version: DATASET_VERSION };
   },
 
   format: (result) => {
@@ -119,6 +174,7 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
       `**Source:** ${result.source.datetime} (${result.source.tz}, UTC${result.source.offset})`,
       `**Target:** ${result.target.datetime} (${result.target.tz}, UTC${result.target.offset})`,
       `**UTC equivalent:** ${result.utc_equivalent}`,
+      `**Dataset:** ${result.dataset_version}`,
     ];
     return [{ type: 'text', text: lines.join('\n') }];
   },

@@ -4,10 +4,18 @@
  */
 
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import MarkdownIt from 'markdown-it';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { refTimezoneConvert } from '@/mcp-server/tools/definitions/ref-timezone-convert.tool.js';
-import { initTimezoneService } from '@/services/timezone/timezone-service.js';
-import { expectText } from '../test-helpers.js';
+import {
+  initTimezoneService,
+  DATASET_VERSION as TIMEZONE_DATASET_VERSION,
+} from '@/services/timezone/timezone-service.js';
+import {
+  expectAllText,
+  expectedTimezoneDatasetVersionPattern,
+  expectText,
+} from '../test-helpers.js';
 
 beforeAll(() => {
   initTimezoneService();
@@ -45,7 +53,11 @@ describe('refTimezoneConvert', () => {
           data: {
             reason: 'invalid_timezone',
             candidates: ['America/Jamaica', 'Pacific/Norfolk'],
-            recovery: { hint: expect.stringContaining('America/Jamaica') },
+            candidate_details: [
+              { iana_id: 'America/Jamaica', countries: ['JM'] },
+              { iana_id: 'Pacific/Norfolk', countries: ['NF'] },
+            ],
+            recovery: { hint: expect.stringContaining('America/Jamaica (JM)') },
           },
         },
       });
@@ -88,7 +100,7 @@ describe('refTimezoneConvert', () => {
     ['BR', 'country'],
     ['GMT+5', 'inverted'],
     ['UTC-5', 'inverted'],
-    ['San', 'IANA ID'],
+    ['San Fran', 'IANA ID'],
     ['East', 'IANA ID'],
     ['Honol', 'IANA ID'],
     ['reykj', 'IANA ID'],
@@ -133,6 +145,7 @@ describe('refTimezoneConvert', () => {
       source: { datetime: '2026-05-24T21:30:00', tz: 'UTC', offset: '+00:00' },
       target: { datetime: '2026-05-25T02:30:00', tz: '+05:00', offset: '+05:00' },
       utc_equivalent: '2026-05-24T21:30:00Z',
+      dataset_version: TIMEZONE_DATASET_VERSION,
     });
     const text = expectText(result.content);
     expect(text).toContain('2026-05-25T02:30:00 (+05:00, UTC+05:00)');
@@ -373,6 +386,7 @@ describe('refTimezoneConvert', () => {
         offset: '-04:00',
       },
       utc_equivalent: '2026-05-24T06:30:00.000Z',
+      dataset_version: 'IANA tzdata 2026e, @vvo/tzdb 6.209.0',
     };
     const blocks = refTimezoneConvert.format!(output);
     const text = expectText(blocks);
@@ -381,5 +395,392 @@ describe('refTimezoneConvert', () => {
     expect(text).toContain('+09:00');
     expect(text).toContain('-04:00');
     expect(text).toContain('2026-05-24T06:30:00.000Z');
+    expect(text).toContain('**Dataset:** IANA tzdata 2026e, @vvo/tzdb 6.209.0');
+  });
+});
+
+describe('refTimezoneConvert — DST fall-back repeated times and occurrence (#66)', () => {
+  it.each([
+    [
+      'America/New_York',
+      '2026-11-01T01:30:00',
+      { offset: '-04:00', utc: '2026-11-01T05:30:00Z' },
+      { offset: '-05:00', utc: '2026-11-01T06:30:00Z' },
+    ],
+    [
+      'Australia/Lord_Howe',
+      '2026-04-05T01:45:00',
+      { offset: '+11:00', utc: '2026-04-04T14:45:00Z' },
+      { offset: '+10:30', utc: '2026-04-04T15:15:00Z' },
+    ],
+    [
+      'Australia/Sydney',
+      '2026-04-05T02:30:00',
+      { offset: '+11:00', utc: '2026-04-04T15:30:00Z' },
+      { offset: '+10:00', utc: '2026-04-04T16:30:00Z' },
+    ],
+    [
+      'America/Santiago',
+      '2026-04-04T23:30:00',
+      { offset: '-03:00', utc: '2026-04-05T02:30:00Z' },
+      { offset: '-04:00', utc: '2026-04-05T03:30:00Z' },
+    ],
+    [
+      'Antarctica/Troll',
+      '2026-10-25T02:30:00',
+      { offset: '+02:00', utc: '2026-10-25T00:30:00Z' },
+      { offset: '+00:00', utc: '2026-10-25T02:30:00Z' },
+    ],
+  ])(
+    'defaults to earlier, switches with occurrence="later", and emits notice on both surfaces for %s %s',
+    async (fromTz, datetime, earlier, later) => {
+      const def = await runToolContract(refTimezoneConvert, {
+        datetime,
+        from_tz: fromTz,
+        to_tz: 'UTC',
+      });
+      expect(def.isError).toBeFalsy();
+      expect(def.structuredContent).toMatchObject({
+        source: { datetime, tz: fromTz, offset: earlier.offset },
+        utc_equivalent: earlier.utc,
+        notice: expect.stringContaining('earlier'),
+      });
+      const defNotice = (def.structuredContent as { notice?: string }).notice ?? '';
+      expect(defNotice).toContain(earlier.offset);
+      expect(defNotice).toContain(earlier.utc);
+      expect(defNotice).toContain(later.offset);
+      expect(defNotice).toContain(later.utc);
+      expect(defNotice).toContain('later');
+      const defText = expectAllText(def.content);
+      expect(defText).toContain(earlier.utc);
+      expect(defText).toContain(later.utc);
+      expect(defText).toContain('later');
+
+      const lat = await runToolContract(refTimezoneConvert, {
+        datetime,
+        from_tz: fromTz,
+        to_tz: 'UTC',
+        occurrence: 'later',
+      });
+      expect(lat.isError).toBeFalsy();
+      expect(lat.structuredContent).toMatchObject({
+        source: { datetime, tz: fromTz, offset: later.offset },
+        utc_equivalent: later.utc,
+        notice: expect.stringContaining('later'),
+      });
+      const latNotice = (lat.structuredContent as { notice?: string }).notice ?? '';
+      expect(latNotice).toContain(earlier.offset);
+      expect(latNotice).toContain(earlier.utc);
+      expect(latNotice).toContain(later.offset);
+      expect(latNotice).toContain(later.utc);
+      expect(latNotice).toContain('earlier');
+      const latText = expectAllText(lat.content);
+      expect(latText).toContain(later.utc);
+      expect(latText).toContain('earlier');
+    },
+  );
+
+  it.each([
+    ['America/New_York', '2026-11-01T00:59:59', '-04:00', '2026-11-01T04:59:59Z'],
+    ['America/New_York', '2026-11-01T02:00:00', '-05:00', '2026-11-01T07:00:00Z'],
+    ['America/Sao_Paulo', '2026-04-05T01:30:00', '-03:00', '2026-04-05T04:30:00Z'],
+  ])(
+    'omits notice and ignores occurrence on non-repeated time %s %s',
+    async (fromTz, datetime, offset, utc) => {
+      const variants: Array<{ occurrence?: 'earlier' | 'later' }> = [
+        {},
+        { occurrence: 'earlier' },
+        { occurrence: 'later' },
+      ];
+      for (const extra of variants) {
+        const result = await runToolContract(refTimezoneConvert, {
+          datetime,
+          from_tz: fromTz,
+          to_tz: 'UTC',
+          ...extra,
+        });
+        expect(result.isError).toBeFalsy();
+        expect(result.structuredContent).toEqual({
+          source: { datetime, tz: fromTz, offset },
+          target: { datetime: utc.slice(0, -1), tz: 'UTC', offset: '+00:00' },
+          utc_equivalent: utc,
+          dataset_version: TIMEZONE_DATASET_VERSION,
+        });
+        expect('notice' in (result.structuredContent as Record<string, unknown>)).toBe(false);
+        expect(expectAllText(result.content)).not.toContain('Repeated');
+      }
+    },
+  );
+
+  it('escapes underscores in zone IDs so repeated-time notice round-trips literally in CommonMark', async () => {
+    const result = await runToolContract(refTimezoneConvert, {
+      datetime: '2026-04-05T01:45:00',
+      from_tz: 'Australia/Lord_Howe',
+      to_tz: 'UTC',
+    });
+    const notice = (result.structuredContent as { notice?: string }).notice;
+    expect(notice).toBeTruthy();
+    const tokens = new MarkdownIt('commonmark').parse(expectAllText(result.content), {});
+    const inline = tokens.flatMap((t) => t.children ?? []);
+    expect(inline.some((t) => t.type === 'em_open')).toBe(false);
+    const rendered = inline.map((t) => t.content).join('');
+    expect(rendered).toContain(notice!);
+  });
+
+  it.each([
+    ['America/New_York', '2026-03-08T02:30:00'], // 60m gap
+    ['Australia/Lord_Howe', '2026-10-04T02:15:00'], // 30m gap
+    ['Antarctica/Troll', '2026-03-29T02:30:00'], // 120m gap
+  ])('rejects spring-forward gap %s %s as invalid_datetime', async (fromTz, datetime) => {
+    const result = await runToolContract(refTimezoneConvert, {
+      datetime,
+      from_tz: fromTz,
+      to_tz: 'UTC',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_datetime' } },
+    });
+    expect(expectText(result.content)).toContain('spring-forward gap');
+  });
+});
+
+describe('refTimezoneConvert — GeoNames city fallback and candidate_details (#67)', () => {
+  it.each([
+    ['Seattle', 'America/Los_Angeles', '-08:00'],
+    ['Portland', 'America/Los_Angeles', '-08:00'],
+    ['Frankfurt', 'Europe/Berlin', '+01:00'],
+    ['Bangalore', 'Asia/Kolkata', '+05:30'],
+    ['Odesa', 'Europe/Kyiv', '+02:00'],
+    ['Vitebsk', 'Europe/Minsk', '+03:00'],
+  ])('converts unambiguous GeoNames city %s (%s)', async (city, id, offset) => {
+    const result = await runToolContract(refTimezoneConvert, {
+      datetime: '2026-01-15T12:00:00',
+      from_tz: city,
+      to_tz: 'UTC',
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      source: { tz: id, offset },
+    });
+  });
+
+  it.each([
+    [
+      'St Petersburg',
+      ['America/New_York', 'Europe/Moscow'],
+      [
+        { iana_id: 'America/New_York', countries: ['US'] },
+        { iana_id: 'Europe/Moscow', countries: ['RU'] },
+      ],
+      'America/New_York (US), Europe/Moscow (RU)',
+    ],
+    [
+      'Cambridge',
+      ['America/New_York', 'America/Toronto', 'Europe/London'],
+      [
+        { iana_id: 'America/New_York', countries: ['US'] },
+        { iana_id: 'America/Toronto', countries: ['CA'] },
+        { iana_id: 'Europe/London', countries: ['GB'] },
+      ],
+      'America/New_York (US), America/Toronto (CA), Europe/London (GB)',
+    ],
+    [
+      'Springfield',
+      ['America/Chicago', 'America/New_York'],
+      [
+        { iana_id: 'America/Chicago', countries: ['US'] },
+        { iana_id: 'America/New_York', countries: ['US'] },
+      ],
+      'America/Chicago (US), America/New_York (US)',
+    ],
+    [
+      'Richmond',
+      ['America/Los_Angeles', 'America/New_York', 'America/Vancouver'],
+      [
+        { iana_id: 'America/Los_Angeles', countries: ['US'] },
+        { iana_id: 'America/New_York', countries: ['US'] },
+        { iana_id: 'America/Vancouver', countries: ['CA'] },
+      ],
+      'America/Los_Angeles (US), America/New_York (US), America/Vancouver (CA)',
+    ],
+  ])(
+    'returns candidates, candidate_details, and (CC) hint for ambiguous %s',
+    async (city, candidates, candidateDetails, hintFragment) => {
+      const result = await runToolContract(refTimezoneConvert, {
+        datetime: '2026-05-24T15:30:00',
+        from_tz: city,
+        to_tz: 'UTC',
+      });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          data: {
+            reason: 'invalid_timezone',
+            candidates,
+            candidate_details: candidateDetails,
+            recovery: { hint: expect.stringContaining(hintFragment) },
+          },
+        },
+      });
+      expect(expectText(result.content)).toContain(hintFragment);
+    },
+  );
+
+  it('rejects ISO country code BO with country recovery (#48 / #67)', async () => {
+    const result = await runToolContract(refTimezoneConvert, {
+      datetime: '2026-05-24T15:30:00',
+      from_tz: 'BO',
+      to_tz: 'UTC',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: {
+          reason: 'invalid_timezone',
+          recovery: { hint: expect.stringContaining('country') },
+        },
+      },
+    });
+  });
+});
+
+describe('refTimezoneConvert — inputAliases (#58)', () => {
+  const canonicalInput = {
+    datetime: '2026-11-25T09:00:00',
+    from_tz: 'Africa/Nairobi',
+    to_tz: 'Europe/London',
+  };
+  const callRaw = (args: Record<string, unknown>) =>
+    runToolContract(
+      refTimezoneConvert,
+      args as Parameters<typeof runToolContract<typeof refTimezoneConvert>>[1],
+    );
+
+  it.each([
+    [
+      'time',
+      {
+        time: canonicalInput.datetime,
+        from_tz: canonicalInput.from_tz,
+        to_tz: canonicalInput.to_tz,
+      },
+    ],
+    [
+      'local_time',
+      {
+        local_time: canonicalInput.datetime,
+        from_tz: canonicalInput.from_tz,
+        to_tz: canonicalInput.to_tz,
+      },
+    ],
+    [
+      'source_tz',
+      {
+        datetime: canonicalInput.datetime,
+        source_tz: canonicalInput.from_tz,
+        to_tz: canonicalInput.to_tz,
+      },
+    ],
+    [
+      'source_timezone',
+      {
+        datetime: canonicalInput.datetime,
+        source_timezone: canonicalInput.from_tz,
+        to_tz: canonicalInput.to_tz,
+      },
+    ],
+    [
+      'from_timezone',
+      {
+        datetime: canonicalInput.datetime,
+        from_timezone: canonicalInput.from_tz,
+        to_tz: canonicalInput.to_tz,
+      },
+    ],
+    [
+      'target_tz',
+      {
+        datetime: canonicalInput.datetime,
+        from_tz: canonicalInput.from_tz,
+        target_tz: canonicalInput.to_tz,
+      },
+    ],
+    [
+      'target_timezone',
+      {
+        datetime: canonicalInput.datetime,
+        from_tz: canonicalInput.from_tz,
+        target_timezone: canonicalInput.to_tz,
+      },
+    ],
+    [
+      'to_timezone',
+      {
+        datetime: canonicalInput.datetime,
+        from_tz: canonicalInput.from_tz,
+        to_timezone: canonicalInput.to_tz,
+      },
+    ],
+    [
+      'combined local_time + source_timezone + target_timezone',
+      {
+        local_time: canonicalInput.datetime,
+        source_timezone: canonicalInput.from_tz,
+        target_timezone: canonicalInput.to_tz,
+      },
+    ],
+  ])(
+    'resolves alias %s identically to canonical keys via runToolContract',
+    async (_label, aliased) => {
+      const canonical = await runToolContract(refTimezoneConvert, canonicalInput);
+      const result = await callRaw(aliased);
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(canonical.structuredContent);
+      expect(expectAllText(result.content)).toBe(expectAllText(canonical.content));
+    },
+  );
+
+  it.each([
+    ['time + datetime', { ...canonicalInput, time: canonicalInput.datetime }],
+    ['local_time + datetime', { ...canonicalInput, local_time: canonicalInput.datetime }],
+    ['source_tz + from_tz', { ...canonicalInput, source_tz: canonicalInput.from_tz }],
+    ['target_tz + to_tz', { ...canonicalInput, target_tz: canonicalInput.to_tz }],
+  ])('rejects alias + canonical collision (%s)', async (_label, colliding) => {
+    const result = await callRaw(colliding);
+    expect(result.isError).toBe(true);
+    expect(expectAllText(result.content)).toContain('is an alias of');
+  });
+
+  it.each([
+    ['time', '2026-11-25T09:00:00Z'],
+    ['time', '2026-11-25T09:00:00+03:00'],
+    ['local_time', '2026-11-25T09:00:00Z'],
+    ['local_time', '2026-11-25T09:00:00-05:00'],
+  ])('enforces offset-free ISO 8601 regex through %s alias (%s)', async (aliasKey, badValue) => {
+    const result = await callRaw({
+      [aliasKey]: badValue,
+      from_tz: canonicalInput.from_tz,
+      to_tz: canonicalInput.to_tz,
+    });
+    expect(result.isError).toBe(true);
+    expect(expectAllText(result.content)).toContain('ISO 8601 local time without an offset');
+  });
+
+  it('keeps advertised inputSchema keys unchanged', () => {
+    expect(Object.keys(refTimezoneConvert.input.shape)).toEqual([
+      'datetime',
+      'from_tz',
+      'to_tz',
+      'occurrence',
+    ]);
+  });
+
+  it('exposes dataset_version on structuredContent and content (#71)', async () => {
+    const result = await runToolContract(refTimezoneConvert, canonicalInput);
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as { dataset_version?: string };
+    expect(sc.dataset_version).toMatch(expectedTimezoneDatasetVersionPattern());
+    expect(expectText(result.content)).toContain(`**Dataset:** ${sc.dataset_version}`);
   });
 });

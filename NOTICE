@@ -47,3 +47,19 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
+
+------------------------------------------------------------------------
+
+GEONAMES DATA — CC BY 4.0 ATTRIBUTION
+
+This product includes geographic data derived from GeoNames
+(cities15000.zip, https://www.geonames.org/) in generated form under
+src/data/geonames-cities.ts (compiled to dist/data/geonames-cities.js).
+Modifications: filtered to cities with population >= 100,000, excluding
+two-letter keys that collide with ISO 3166-1 alpha-2 country codes, plus
+verified English exonyms from GeoNames alternatenames, encoded as compact
+lookup tables.
+
+GeoNames data is licensed under the Creative Commons Attribution 4.0
+International License (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/

@@ -29,6 +29,30 @@ export interface ConversionResult {
   utc_equivalent: string;
 }
 
+export type AmbiguousOccurrence = 'earlier' | 'later';
+
+export interface RepeatedOccurrenceDetails {
+  earlier: {
+    offset: string;
+    utc_equivalent: string;
+  };
+  later: {
+    offset: string;
+    utc_equivalent: string;
+  };
+  selected: AmbiguousOccurrence;
+}
+
+export interface ConversionOutcome {
+  repeated?: RepeatedOccurrenceDetails;
+  result: ConversionResult;
+}
+
+export interface TimezoneCandidate {
+  countries: string[];
+  iana_id: string;
+}
+
 /**
  * A reason a format-valid local datetime cannot be converted from its source zone, paired
  * with an actionable recovery hint. Returned by TimezoneService.validateConvertibleDatetime;
