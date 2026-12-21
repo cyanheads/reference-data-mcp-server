@@ -1,6 +1,6 @@
 # reference-data-mcp-server - Directory Structure
 
-Generated on: 2026-12-05 18:51:24
+Generated on: 2026-12-21 01:27:15
 
 ```text
 reference-data-mcp-server/
@@ -267,6 +267,7 @@ reference-data-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

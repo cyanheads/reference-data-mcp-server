@@ -2,9 +2,9 @@
 
 **Server:** reference-data-mcp-server
 **Version:** 0.5.0
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.26`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -244,7 +244,7 @@ src/
       display-escape.ts                 # Display-safe characters and \u{XXXX} escapes
       types.ts
     units/
-      units-service.ts                  # Unit conversion (convert-units + 7 aliases + 9 custom units + full-name lookup)
+      units-service.ts                  # Unit conversion (convert-units + 12 aliases + 16 custom units + full-name lookup)
   mcp-server/
     tools/definitions/
       [tool-name].tool.ts               # Tool definitions (11 tools)

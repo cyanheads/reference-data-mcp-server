@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.5.0-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/reference-data-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.4.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/reference-data-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/reference-data-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.5.0-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/reference-data-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/reference-data-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/reference-data-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -76,7 +76,8 @@ The [reference-data guide](./skills/reference-data-guide/SKILL.md) is included i
 
 ### `ref_geo_search` <sub>tool</sub>
 
-- At least one filter required (`no_filters` error otherwise): `keyword` (name, native name, capital, subregion), `region` (also accepts `"Antarctica"`), `subregion` (23 UN M49 subregions covering all 252 countries, e.g., `"South-Eastern Asia"`; aliases `"Southeast Asia"`, `"Southeastern Asia"`, `"North America"`, `"Antarctica"`), `language` (ISO 639-1 code or name), or `currency` (known ISO 4217 code first, then whole-word currency name)
+- At least one filter required (`no_filters` error otherwise): `keyword` (name, native name, capital, subregion), `region` (also accepts `"America"`, `"The Americas"` and `"Antarctica"`), `subregion` (23 UN M49 subregions covering all 252 countries, e.g., `"South-Eastern Asia"`; aliases `"Southeast Asia"`, `"Southeastern Asia"`, `"North America"`, `"Antarctica"`), `language` (ISO 639-1 code or name), or `currency` (known ISO 4217 code first, then whole-word currency name)
+- Currency searches also match whole words in `British Pound Sterling`, `United States Dollar`, `UAE Dirham` and `Yuan Renminbi`. For example, `sterling` finds the same countries as `GBP`.
 - Results ordered by ISO alpha-2 code; supports `offset` + `nextOffset` paging with `limit` default 20 (`limit > 100` clamped to 100 with a notice), `truncated`, `totalMatches`, and `dataset_version`
 - Empty result sets return a notice echoing applied filters and listing valid regions or subregions when unrecognized
 
@@ -86,6 +87,8 @@ The [reference-data guide](./skills/reference-data-guide/SKILL.md) is included i
 
 - Lookup modes: `auto` (two-letter country code → IANA ID, city, and location name), `iana` (skips the country-code step), `country` (ISO alpha-2 code only); country codes and shared city names return every matching zone
 - Matches whole city or IANA location names against `@vvo/tzdb` plus a bundled GeoNames fallback dataset (6,242 cities at population ≥ 100,000 and 13 verified English exonyms across 262 IANA zones and 171 countries); exact spelling takes precedence over accent-folded matches
+- The GeoNames fallback skips English country names. For Armenia, look up `{"query":"AM","by":"country"}` and pass `Asia/Yerevan` to conversion. For the Colombian city of Armenia, use `America/Bogota`.
+- Country mode uses the mappings in `@vvo/tzdb`. If a known code has no mapping, supply the location’s exact IANA ID.
 - Optional `at` (strict ISO 8601 date or datetime; offset-free values evaluated as UTC) evaluates DST state at that instant (`invalid_at` on malformed or out-of-range inputs); returns offsets, DST status/abbreviations, major cities, country codes, `evaluated_at`, and `dataset_version`
 
 ---
@@ -100,7 +103,7 @@ The [reference-data guide](./skills/reference-data-guide/SKILL.md) is included i
 
 ### `ref_element_lookup` <sub>tool</sub>
 
-- Lookup modes: `auto` (atomic number → symbol → name), `name`, `symbol`, `number`; atomic numbers accept ASCII digits 1–118 (leading zeros allowed, e.g., `006` for Carbon)
+- Lookup modes: `auto` (atomic number → symbol → name), `name`, `symbol`, `number`. Names and symbols ignore surrounding whitespace. Atomic numbers must contain only ASCII digits and fall within 1–118 (leading zeros allowed, e.g., `006` for Carbon).
 - Full property set: atomic mass (`atomic_mass_estimated` flag), electron configuration, group/period/block, category, Pauling electronegativity, density, melting/boiling points in kelvin (helium `melting_point_k` is 0.95 K under elevated pressure), phase at STP (predicted phases for Z=110–118), radioactivity, natural occurrence, discovery data, and `dataset_version`
 - Sourced from `PubChem Periodic Table (2026)` (generated via `bun run generate:elements`); PubChem-empty or experimentally inaccessible fields return `null`
 
@@ -124,13 +127,14 @@ The [reference-data guide](./skills/reference-data-guide/SKILL.md) is included i
 
 ### `ref_unit_convert` <sub>tool</sub>
 
-Supports 23 measures (201 exact spellings: 185 `convert-units` units, 7 aliases, and 9 custom units). Abbreviations and aliases are case-sensitive; `inputAliases` also accept `from_unit` and `to_unit`.
+Supports 24 measures (213 exact spellings: 185 `convert-units` units, 12 aliases, and 16 custom units). Abbreviations and aliases are case-sensitive. You can also use `from_unit` and `to_unit` as parameter names.
 
 | Measure | Unit spellings |
 | --- | --- |
-| Length | `mm`, `cm`, `m`, `km`, `in`, `ft`, `ft-us`, `yd`, `mi` |
+| Length | `mm`, `cm`, `m`, `km`, `in`, `ft`, `ft-us`, `yd`, `mi`, `nmi` |
 | Area | `mm2`, `cm2`, `m2`, `ha`, `km2`, `in2`, `yd2`, `ft2`, `ac`, `mi2` |
 | Mass | `mcg`, `mg`, `g`, `kg`, `mt`, `oz`, `lb`, `st`, `t` |
+| Density | `kg/m3`, `kg/m³`, `g/cm3`, `g/cm³`, `g/cc`, `g/mL`, `g/L`, `lb/ft3`, `lb/ft³`, `lb/in3`, `lb/in³` |
 | Volume | `mm3`, `cm3`, `ml`, `cl`, `dl`, `l`, `kl`, `m3`, `km3`, `krm`, `tsk`, `msk`, `kkp`, `glas`, `kanna`, `tsp`, `Tbs`, `in3`, `fl-oz`, `cup`, `pnt`, `qt`, `gal`, `gal-imp`, `ft3`, `yd3` |
 | Volume flow rate | `mm3/s`, `cm3/s`, `ml/s`, `cl/s`, `dl/s`, `l/s`, `l/min`, `l/h`, `kl/s`, `kl/min`, `kl/h`, `m3/s`, `m3/min`, `m3/h`, `km3/s`, `tsp/s`, `Tbs/s`, `in3/s`, `in3/min`, `in3/h`, `fl-oz/s`, `fl-oz/min`, `fl-oz/h`, `cup/s`, `pnt/s`, `pnt/min`, `pnt/h`, `qt/s`, `gal/s`, `gal/min`, `gal/h`, `ft3/s`, `ft3/min`, `ft3/h`, `yd3/s`, `yd3/min`, `yd3/h` |
 | Count | `ea`, `dz` |
@@ -153,6 +157,8 @@ Supports 23 measures (201 exact spellings: 185 `convert-units` units, 7 aliases,
 | Angle | `deg`, `rad`, `grad`, `arcmin`, `arcsec` |
 
 - Case-insensitive full unit names (singular/plural and `-er`/`-re` variants, e.g., `"fahrenheit"`, `"liters"`, `"square meters"`, `"tonnes"`) resolve to canonical abbreviations with an enrichment notice; `from_unit` and `to_unit` echo the spelling the caller sent
+- One international nautical mile (`nmi`) is exactly 1852 m. Use `nautical mile` or `nautical miles` for the full name.
+- Pass a non-null `density_g_per_cm3` from `ref_element_lookup` as `value` with `from: "g/cm³"`. For example, tin’s `7.287 g/cm³` converts to `7287 kg/m³`.
 - Conventions and custom units: `mt` = metric tonne (1000 kg), `t` = US short ton (907.18 kg), `st` = avoirdupois stone (14 lb); `krm`–`kanna` = Swedish metric culinary volumes; `tsp`–`gal` and `tsp/s`–`gal/h` = US customary liquid volumes/flow rates (`gal-imp` = imperial gallon, 4.54609 l); `mu` = microsecond, `month`/`year` = Julian (30.4375 d / 365.25 d); `kph` = `km/h`, `mph`/`mi/h` = `m/h`; digital `Kb`–`Tb`, `KB`–`TB`, and IEC `KiB`–`TiB` use binary powers of 1024 (`1 Kb = 1024 b`, `1 KB = 1024 B`); custom units `atm` (standard atmosphere, 101325 Pa), `mmHg` (conventional 0 °C, 133.322387415 Pa), `cal` (thermochemical, 4.184 J), `kcal` (4184 J), `BTU` (IT, 1055.05585262 J), `eV` (1.602176634e-19 J), `hp` (mechanical, 745.69987158227022 W)
 - Typed errors: `incompatible_units`, `unknown_unit`, `below_absolute_zero` (with Kelvin equivalent), `result_out_of_range`
 
@@ -210,7 +216,7 @@ Reference-data-specific:
 
 - Entirely in-memory — all datasets load at startup; no runtime network calls, no API keys, no rate limits
 - Works offline and in air-gapped environments
-- Eight specialized services: geo (`countries-list`), timezone (Node.js `Intl` + `@vvo/tzdb` + GeoNames cities), elements (`PubChem Periodic Table (2026)`, 118 elements), constants (CODATA 2022, 32 entries), units (`convert-units` + 9 custom units, 201 spellings across 23 measures), HTTP status (IANA registry, 63 codes), MIME types (`mime-db`, ~1,000 types), unicode (Unicode Character Database 18.0.0, bundled)
+- Eight specialized services: geo (`countries-list`), timezone (Node.js `Intl` + `@vvo/tzdb` + GeoNames cities), elements (`PubChem Periodic Table (2026)`, 118 elements), constants (CODATA 2022, 32 entries), units (`convert-units` + 16 custom units, 213 spellings across 24 measures), HTTP status (IANA registry, 63 codes), MIME types (`mime-db`, ~1,000 types), unicode (Unicode Character Database 18.0.0, bundled)
 
 Agent-friendly output:
 
