@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.5.1](changelog/0.5.x/0.5.1.md) — 2026-12-20
+
+Convert element densities and nautical miles, and avoid selecting a city timezone for a country such as Armenia.
+
 ## [0.5.0](changelog/0.5.x/0.5.0.md) — 2026-12-05 · ⚠️ Breaking
 
 Country lookup handles aliases, diacritics, and ambiguous matches; timezone adds GeoNames cities, UTC-default at, and fall-back occurrence; units add 9 custom units and full names; periodic table regenerates from PubChem; HTTP, MIME, Unicode, and dataset versions updated.
