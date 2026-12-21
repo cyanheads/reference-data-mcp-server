@@ -5,6 +5,7 @@
  * @module tests/services/unicode/unicode-service.test
  */
 
+import { strictEqual } from 'node:assert';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { LookupMode } from '@/services/unicode/types.js';
@@ -974,7 +975,7 @@ describe('inspect — summary and clusters', () => {
     for (let codePoint = 0; codePoint <= 0x10ffff; codePoint++) {
       const { nfkc } = tables.normalization(codePoint);
       const expected = nfkc.length !== 1 || nfkc[0] !== codePoint;
-      expect(tables.hasNfkcChange(codePoint), `U+${codePoint.toString(16)}`).toBe(expected);
+      strictEqual(tables.hasNfkcChange(codePoint), expected, `U+${codePoint.toString(16)}`);
     }
     for (const invalid of [-1, 0x110000, 1.5, Number.NaN]) {
       expect(() => tables.hasNfkcChange(invalid)).toThrow(
