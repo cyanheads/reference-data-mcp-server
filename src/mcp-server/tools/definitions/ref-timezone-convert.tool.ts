@@ -137,7 +137,7 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
         );
       }
       if (first !== undefined) return first.iana_id;
-      const hint = timezoneRecovery(query);
+      const hint = timezoneRecovery(query, svc);
       const message = `Unrecognized ${side} timezone "${escapeCallerText(query)}".`;
       throw ctx.fail(
         'invalid_timezone',

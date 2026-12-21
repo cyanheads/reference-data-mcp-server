@@ -157,9 +157,10 @@ export const refTimezoneLookup = tool('ref_timezone_lookup', {
         'Empty query. Provide an IANA timezone ID, country code, or city name.',
       );
     }
-    const timezones = getTimezoneService().lookup(input.query, input.by, atDate, ctx);
+    const service = getTimezoneService();
+    const timezones = service.lookup(input.query, input.by, atDate, ctx);
     if (!timezones) {
-      const hint = input.by !== 'country' ? timezoneRecovery(input.query) : undefined;
+      const hint = timezoneRecovery(input.query, service, input.by);
       const message = `No timezone matched "${escapeCallerText(input.query)}".`;
       throw ctx.fail(
         'no_match',

@@ -803,6 +803,40 @@ describe('refTimezoneLookup — GeoNames city fallback (#67)', () => {
     },
   );
 
+  it('has no country-mode zone for Kosovo', async () => {
+    const result = await runToolContract(refTimezoneLookup, { query: 'XK', by: 'country' });
+    expect(result.structuredContent).toMatchObject({ error: { data: { reason: 'no_match' } } });
+    expect(expectText(result.content)).toContain('(reason no_match');
+  });
+
+  it.each(['Kosovo', 'XK'])('avoids an unavailable country lookup for %s', async (query) => {
+    for (const by of ['auto', 'iana', 'country'] as const) {
+      const result = await runToolContract(refTimezoneLookup, { query, by });
+      const hint =
+        by === 'country'
+          ? 'No zones are listed for XK. Use the exact IANA ID for the location in iana mode.'
+          : 'No zones are listed for XK. Use the exact IANA ID for the location.';
+      expect(result.structuredContent).toMatchObject({
+        error: { data: { reason: 'no_match', recovery: { hint } } },
+      });
+      expect(expectText(result.content)).toContain(hint);
+    }
+  });
+
+  it.each(['Armenia', ' ARMÉNIA '])('directs %s to country lookup', async (query) => {
+    for (const by of ['auto', 'iana'] as const) {
+      const result = await runToolContract(refTimezoneLookup, { query, by });
+      const hint = 'ref_timezone_lookup with {"query":"AM","by":"country"}';
+      expect(result.structuredContent).toMatchObject({
+        error: { data: { reason: 'no_match', recovery: { hint: expect.stringContaining(hint) } } },
+      });
+      expect(expectText(result.content)).toContain(hint);
+    }
+    const retry = await runToolContract(refTimezoneLookup, { query: 'AM', by: 'country' });
+    expect(retry.structuredContent).toMatchObject({ timezones: [{ iana_id: 'Asia/Yerevan' }] });
+    expect(expectText(retry.content)).toContain('Asia/Yerevan');
+  });
+
   it('keeps existing tzdb/IANA cities unambiguous and rejects ISO country codes in iana mode (#48)', async () => {
     for (const [query, expected] of [
       ['London', ['Europe/London']],
@@ -816,6 +850,11 @@ describe('refTimezoneLookup — GeoNames city fallback (#67)', () => {
       ['Canberra', ['Australia/Canberra']],
       ['Kingston', ['America/Jamaica', 'Pacific/Norfolk']],
       ['Jamaica', ['America/Jamaica']],
+      ['Djibouti', ['Africa/Djibouti']],
+      ['Hong Kong', ['Asia/Hong_Kong']],
+      ['Singapore', ['Asia/Singapore']],
+      ['Sucre', ['America/La_Paz']],
+      ['Wujiaqu', ['Asia/Urumqi']],
     ] as const) {
       expect(getTimezoneService().conversionCandidates(query)).toEqual(expected);
     }

@@ -11,6 +11,7 @@ import {
   GEONAMES_EXONYMS,
   GEONAMES_ZONES,
 } from '../../data/geonames-cities.js';
+import type { TimezoneService } from './timezone-service.js';
 import type { TimezoneCandidate } from './types.js';
 
 const UTC_ALIASES = new Set(['utc', 'gmt', 'etc/utc', 'etc/gmt']);
@@ -35,6 +36,10 @@ function foldCity(text: string): string {
     .trim();
 }
 
+const COUNTRY_CODES_BY_NAME = new Map(
+  Object.entries(countries).map(([code, country]) => [foldCity(country.name.toLowerCase()), code]),
+);
+
 function isIsoCountryCode(key: string): boolean {
   return key.length === 2 && Object.hasOwn(countries, key.toUpperCase());
 }
@@ -44,10 +49,10 @@ function locationSegment(id: string): string | undefined {
   return slash === -1 || id.startsWith('Etc/') ? undefined : id.slice(slash + 1).toLowerCase();
 }
 
-function addCandidate(index: Map<string, Set<string>>, key: string, id: string): void {
+function addCandidate(index: Map<string, Set<string>>, key: string, value: string): void {
   const existing = index.get(key);
-  if (existing) existing.add(id);
-  else index.set(key, new Set([id]));
+  if (existing) existing.add(value);
+  else index.set(key, new Set([value]));
 }
 
 function addGeoCandidate(
@@ -62,21 +67,29 @@ function addGeoCandidate(
     byZone = new Map();
     index.set(key, byZone);
   }
-  const existing = byZone.get(id);
-  if (existing) existing.add(countryCode);
-  else byZone.set(id, new Set([countryCode]));
+  addCandidate(byZone, id, countryCode);
 }
 
 /** Recovery for unrecognized queries that plausibly name a country or an offset. */
-export function timezoneRecovery(query: string): string | undefined {
+export function timezoneRecovery(
+  query: string,
+  service: TimezoneService,
+  mode?: 'auto' | 'iana' | 'country',
+): string | undefined {
   const trimmed = query.trim();
-  if (SIGNED_SHORTHAND.test(trimmed)) {
+  if (mode !== 'country' && SIGNED_SHORTHAND.test(trimmed)) {
     return 'Use an exact IANA ID such as Etc/GMT-5 for UTC+05:00. Etc/GMT IDs use inverted signs.';
   }
-  if (Object.hasOwn(countries, trimmed.toUpperCase())) {
-    return 'Use ref_timezone_lookup in country mode, then pass the exact IANA ID for the location.';
+  const code = isIsoCountryCode(trimmed)
+    ? trimmed.toUpperCase()
+    : COUNTRY_CODES_BY_NAME.get(foldCity(trimmed.toLowerCase()));
+  if (!code) return undefined;
+  if (service.getTimezonesByCountry(code).length === 0) {
+    return mode === 'country'
+      ? `No zones are listed for ${code}. Use the exact IANA ID for the location in iana mode.`
+      : `No zones are listed for ${code}. Use the exact IANA ID for the location.`;
   }
-  return undefined;
+  return `Use ref_timezone_lookup with {"query":"${code}","by":"country"}, then pass the exact IANA ID for the location.`;
 }
 
 /** Indexes location names without treating tzdb groups as historical offset aliases. */
@@ -191,9 +204,10 @@ export class TimezoneResolver {
     // The folded fallback is useful only for a distinct location, e.g. "St. Lucia".
     if (location?.size === 1) return [...location].map((iana_id) => ({ iana_id, countries: [] }));
 
-    // GeoNames fallback tier: runs after tzdb/IANA tiers so no existing city regresses.
-    const geo = this.geoExact.get(normalized) ?? this.geoFolded.get(foldCity(normalized));
-    if (geo) {
+    // A GeoNames city alone cannot disambiguate a country name (e.g. Armenia).
+    const foldedCity = foldCity(normalized);
+    const geo = this.geoExact.get(normalized) ?? this.geoFolded.get(foldedCity);
+    if (geo && !COUNTRY_CODES_BY_NAME.has(foldedCity)) {
       return [...geo.entries()]
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([iana_id, countrySet]) => ({ iana_id, countries: [...countrySet].sort() }));

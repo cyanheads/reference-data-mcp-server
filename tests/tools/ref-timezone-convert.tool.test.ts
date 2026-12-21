@@ -23,6 +23,19 @@ beforeAll(() => {
 
 describe('refTimezoneConvert', () => {
   it.each([
+    ['Asia/Yerevan', '2026-06-15T05:00:00Z'],
+    ['America/Bogota', '2026-06-15T14:00:00Z'],
+  ])('converts the explicit zone %s', async (from_tz, utc_equivalent) => {
+    const result = await runToolContract(refTimezoneConvert, {
+      datetime: '2026-06-15T09:00:00',
+      from_tz,
+      to_tz: 'UTC',
+    });
+    expect(result.structuredContent).toMatchObject({ utc_equivalent });
+    expect(expectText(result.content)).toContain(utc_equivalent);
+  });
+
+  it.each([
     ['2015-06-01T12:00:00', 'Krasnoyarsk', 'Asia/Krasnoyarsk', '2015-06-01T05:00:00Z'],
     ['1980-07-01T12:00:00', 'Juneau', 'America/Juneau', '1980-07-01T20:00:00Z'],
     ['2020-07-01T12:00:00', 'Mazatlan', 'America/Mazatlan', '2020-07-01T18:00:00Z'],
@@ -626,6 +639,39 @@ describe('refTimezoneConvert — GeoNames city fallback and candidate_details (#
       expect(expectText(result.content)).toContain(hintFragment);
     },
   );
+
+  it('avoids a country retry when no timezone is listed', async () => {
+    const result = await runToolContract(refTimezoneConvert, {
+      datetime: '2026-06-15T09:00:00',
+      from_tz: 'UTC',
+      to_tz: 'Bouvet Island',
+    });
+    const hint = 'No zones are listed for BV. Use the exact IANA ID for the location.';
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_timezone', recovery: { hint } } },
+    });
+    expect(expectText(result.content)).toContain(hint);
+  });
+
+  it.each(['Armenia', ' ARMÉNIA '])('rejects country name %s on either side', async (name) => {
+    for (const [from_tz, to_tz] of [
+      [name, 'UTC'],
+      ['UTC', name],
+    ] as const) {
+      const result = await runToolContract(refTimezoneConvert, {
+        datetime: '2026-06-15T09:00:00',
+        from_tz,
+        to_tz,
+      });
+      const hint = 'ref_timezone_lookup with {"query":"AM","by":"country"}';
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          data: { reason: 'invalid_timezone', recovery: { hint: expect.stringContaining(hint) } },
+        },
+      });
+      expect(expectText(result.content)).toContain(hint);
+    }
+  });
 
   it('rejects ISO country code BO with country recovery (#48 / #67)', async () => {
     const result = await runToolContract(refTimezoneConvert, {
