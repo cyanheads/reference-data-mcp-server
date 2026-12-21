@@ -178,6 +178,10 @@ describe('refGeoSearch', () => {
     ['kip', 1],
     ['colon', 2],
     ['US', 20],
+    ['British Pound', 6],
+    ['United Arab Emirates Dirham', 1],
+    ['Chinese Yuan', 2],
+    ['sterl', 0],
     ['au', 0],
     ['ru', 0],
   ])('currency filter %j matches %d countries', async (currency, expectedCount) => {
@@ -191,6 +195,38 @@ describe('refGeoSearch', () => {
     expect(structured.results).toHaveLength(expectedCount);
     if (currency === 'US') {
       expect(structured.results.every((c) => c.currency_code === 'USD')).toBe(true);
+    }
+  });
+
+  it.each([
+    ['British Pound Sterling', 'GBP', 6],
+    ['Pound Sterling', 'GBP', 6],
+    [' stérling ', 'GBP', 6],
+    ['United States Dollar', 'USD', 20],
+    ['UAE Dirham', 'AED', 1],
+    ['Yuan Renminbi', 'CNY', 2],
+    ['renminbi', 'CNY', 2],
+  ] as const)('matches %s like %s', async (currency, code, totalMatches) => {
+    const result = await runToolContract(refGeoSearch, { currency });
+    const canonical = await runToolContract(refGeoSearch, { currency: code });
+    expect(result.structuredContent).toMatchObject({ totalMatches });
+    expect(result.structuredContent).toMatchObject({
+      results: refGeoSearch.output!.parse(canonical.structuredContent).results,
+    });
+    expect(expectAllText(result.content)).toContain(`Currency: ${code}`);
+  });
+
+  it.each(['America', ' The AMERICAS '])('pages %s as Americas', async (region) => {
+    for (const offset of [0, 20, 40, 55]) {
+      const page = await runToolContract(refGeoSearch, { region, offset });
+      const canonical = await runToolContract(refGeoSearch, { region: 'Americas', offset });
+      expect(page.structuredContent).toMatchObject({ totalMatches: 55 });
+      expect(page.structuredContent).toMatchObject({
+        results: refGeoSearch.output!.parse(canonical.structuredContent).results,
+      });
+      expect(expectAllText(page.content)).toContain(
+        offset === 55 ? 'offset 55' : 'Region: Americas',
+      );
     }
   });
 

@@ -305,7 +305,11 @@ const VALID_SUBREGION_MAP: ReadonlyMap<string, string> = new Map(
   VALID_SUBREGIONS.map((subregion) => [subregion.toLowerCase(), subregion]),
 );
 
-const REGION_ALIASES: ReadonlyMap<string, string> = new Map([['antarctica', 'Antarctic']]);
+const REGION_ALIASES: ReadonlyMap<string, string> = new Map([
+  ['antarctica', 'Antarctic'],
+  ['america', 'Americas'],
+  ['the americas', 'Americas'],
+]);
 
 const SUBREGION_ALIASES: ReadonlyMap<string, string> = new Map([
   ['southeast asia', 'South-Eastern Asia'],
@@ -350,7 +354,17 @@ const COUNTRY_ALIASES: ReadonlyMap<string, string> = new Map([
   ['republic of korea', 'KR'],
 ]);
 
-const KNOWN_CURRENCY_CODES: ReadonlySet<string> = new Set(Object.keys(currencyCatalog));
+const FOLDED_CURRENCY_NAMES = new Map(
+  Object.entries(currencyCatalog).map(([code, info]) => [code, foldText(info.name)]),
+);
+
+// Alternate whole-word search names supplement the catalog's display names.
+const CURRENCY_ALIASES = new Map<string, string>([
+  ['GBP', 'british pound sterling'],
+  ['USD', 'united states dollar'],
+  ['AED', 'uae dirham'],
+  ['CNY', 'yuan renminbi'],
+]);
 
 /** NFD-decomposes text, strips combining marks (`\p{M}`), and lowercases it. */
 function foldText(text: string): string {
@@ -399,11 +413,16 @@ function matchesWholeWord(haystack: string, needle: string): boolean {
 function makeCurrencyMatcher(currency: string): (cur: Currency) => boolean {
   const trimmed = currency.trim();
   const upper = trimmed.toUpperCase();
-  if (KNOWN_CURRENCY_CODES.has(upper)) {
+  if (FOLDED_CURRENCY_NAMES.has(upper)) {
     return (cur) => cur.code === upper;
   }
   const foldedQuery = foldText(trimmed);
-  return (cur) => matchesWholeWord(foldText(cur.name), foldedQuery);
+  return (cur) => {
+    const name = FOLDED_CURRENCY_NAMES.get(cur.code);
+    if (name !== undefined && matchesWholeWord(name, foldedQuery)) return true;
+    const alias = CURRENCY_ALIASES.get(cur.code);
+    return alias !== undefined && matchesWholeWord(alias, foldedQuery);
+  };
 }
 
 function getCurrencyInfo(code: TCurrencyCode): Currency {

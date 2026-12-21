@@ -59,7 +59,7 @@ export const refGeoSearch = tool('ref_geo_search', {
       .string()
       .optional()
       .describe(
-        `Filter by continent region: ${VALID_REGIONS.join(', ')} (also accepts "Antarctica").`,
+        `Filter by continent region: ${VALID_REGIONS.join(', ')} (also accepts "Antarctica", "America" and "The Americas").`,
       ),
     subregion: z
       .string()
@@ -75,7 +75,7 @@ export const refGeoSearch = tool('ref_geo_search', {
       .string()
       .optional()
       .describe(
-        'ISO 4217 currency code (e.g., "EUR", "XOF") or whole-word currency name (e.g., "Euro", "franc", "rupee", "US Dollar").',
+        'ISO 4217 currency code (e.g., "EUR", "XOF") or whole-word currency name (e.g., "franc", "Pound Sterling", "United States Dollar", "UAE Dirham", "renminbi").',
       ),
     offset: z
       .number()
