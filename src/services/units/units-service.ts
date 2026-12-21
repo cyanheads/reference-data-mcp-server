@@ -47,7 +47,7 @@ function formatPrecision(n: number): string {
 }
 
 /**
- * Everyday spellings convert-units lacks, mapped to its own unit ("m/h" is its mile per hour;
+ * Everyday spellings mapped to library or custom units ("m/h" is mile per hour;
  * digital KB–TB are already powers of 1024, so IEC KiB–TiB map directly to them). Exact and
  * case-sensitive like library units (`mW` and `MW` differ), and a Map so prototype keys such as
  * "constructor" never match. Only spellings absent from every library measure belong here.
@@ -60,13 +60,88 @@ const UNIT_ALIASES = new Map<string, string>([
   ['MiB', 'MB'],
   ['GiB', 'GB'],
   ['TiB', 'TB'],
+  ['kg/m³', 'kg/m3'],
+  ['g/cm³', 'g/cm3'],
+  ['g/cc', 'g/cm3'],
+  ['lb/ft³', 'lb/ft3'],
+  ['lb/in³', 'lb/in3'],
 ]);
 
 /**
  * Linear custom units absent from convert-units 2.3.4, defined by exact or NIST/CODATA factors
- * against a same-measure library base unit.
+ * against a same-measure base. Density has no library units, so all entries share kg/m3.
  */
 const CUSTOM_UNITS = new Map<string, CustomUnit>([
+  [
+    'nmi',
+    {
+      measure: 'length',
+      base: 'm',
+      factor: 1852,
+      singular: 'nautical mile',
+      plural: 'nautical miles',
+    },
+  ],
+  [
+    'kg/m3',
+    {
+      measure: 'density',
+      base: 'kg/m3',
+      factor: 1,
+      singular: 'kilogram per cubic meter',
+      plural: 'kilograms per cubic meter',
+    },
+  ],
+  [
+    'g/cm3',
+    {
+      measure: 'density',
+      base: 'kg/m3',
+      factor: 1000,
+      singular: 'gram per cubic centimeter',
+      plural: 'grams per cubic centimeter',
+    },
+  ],
+  [
+    'g/mL',
+    {
+      measure: 'density',
+      base: 'kg/m3',
+      factor: 1000,
+      singular: 'gram per milliliter',
+      plural: 'grams per milliliter',
+    },
+  ],
+  [
+    'g/L',
+    {
+      measure: 'density',
+      base: 'kg/m3',
+      factor: 1,
+      singular: 'gram per liter',
+      plural: 'grams per liter',
+    },
+  ],
+  [
+    'lb/ft3',
+    {
+      measure: 'density',
+      base: 'kg/m3',
+      factor: 0.45359237 / 0.3048 ** 3,
+      singular: 'pound per cubic foot',
+      plural: 'pounds per cubic foot',
+    },
+  ],
+  [
+    'lb/in3',
+    {
+      measure: 'density',
+      base: 'kg/m3',
+      factor: 0.45359237 / 0.0254 ** 3,
+      singular: 'pound per cubic inch',
+      plural: 'pounds per cubic inch',
+    },
+  ],
   [
     'atm',
     {
@@ -176,9 +251,9 @@ function spellingVariants(name: string): string[] {
 
 function buildLookupTables(): {
   fullNameMap: Map<string, string>;
-  libraryMeasures: Map<string, string>;
+  measures: Map<string, string>;
 } {
-  const libraryMeasures = new Map<string, string>();
+  const measures = new Map<string, string>();
   const candidates = new Map<string, Set<string>>();
 
   const addCandidate = (name: string, abbr: string): void => {
@@ -191,6 +266,7 @@ function buildLookupTables(): {
   };
 
   const registerNames = (abbr: string, measure: string, singular: string, plural: string): void => {
+    measures.set(abbr, measure);
     const forms = new Set<string>([singular.toLowerCase(), plural.toLowerCase()]);
     // Strip leading "degree "/"degrees " on temperature units only so deg/s ("degree per second")
     // never aliases "per second".
@@ -208,7 +284,6 @@ function buildLookupTables(): {
   };
 
   for (const unit of convert().list()) {
-    libraryMeasures.set(unit.abbr, unit.measure);
     registerNames(unit.abbr, unit.measure, unit.singular, unit.plural);
   }
   for (const [abbr, unit] of CUSTOM_UNITS) {
@@ -227,7 +302,7 @@ function buildLookupTables(): {
     }
   }
 
-  return { libraryMeasures, fullNameMap };
+  return { measures, fullNameMap };
 }
 
 export type ConversionError =
@@ -243,43 +318,22 @@ export type ConversionError =
   | { error: 'result_out_of_range'; value: number; from: string; to: string };
 
 export class UnitsService {
-  private readonly libraryMeasures: Map<string, string>;
+  private readonly measures: Map<string, string>;
   private readonly fullNameMap: Map<string, string>;
 
   constructor() {
     const tables = buildLookupTables();
-    this.libraryMeasures = tables.libraryMeasures;
+    this.measures = tables.measures;
     this.fullNameMap = tables.fullNameMap;
   }
 
   private resolveUnit(raw: string): ResolvedUnit | null {
-    const libraryMeasure = this.libraryMeasures.get(raw);
-    if (libraryMeasure !== undefined) {
-      return { unit: raw, measure: libraryMeasure, viaName: false };
-    }
-
-    const custom = CUSTOM_UNITS.get(raw);
-    if (custom !== undefined) {
-      return { unit: raw, measure: custom.measure, viaName: false };
-    }
-
-    const aliasTarget = UNIT_ALIASES.get(raw);
-    if (aliasTarget !== undefined) {
-      const aliasMeasure = this.libraryMeasures.get(aliasTarget);
-      if (aliasMeasure !== undefined) {
-        return { unit: aliasTarget, measure: aliasMeasure, viaName: false };
-      }
-    }
-
-    const canonical = this.fullNameMap.get(raw.toLowerCase());
-    if (canonical !== undefined) {
-      const measure = this.libraryMeasures.get(canonical) ?? CUSTOM_UNITS.get(canonical)?.measure;
-      if (measure !== undefined) {
-        return { unit: canonical, measure, viaName: true };
-      }
-    }
-
-    return null;
+    const exact = this.measures.has(raw) ? raw : UNIT_ALIASES.get(raw);
+    const unit = exact ?? this.fullNameMap.get(raw.toLowerCase());
+    if (unit === undefined) return null;
+    const measure = this.measures.get(unit);
+    if (measure === undefined) throw new Error(`Unregistered unit target "${unit}".`);
+    return { unit, measure, viaName: exact === undefined };
   }
 
   convert(
