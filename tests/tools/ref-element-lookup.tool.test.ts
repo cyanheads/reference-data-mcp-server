@@ -56,6 +56,42 @@ describe('refElementLookup', () => {
     expect(result.symbol).toBe('H');
   });
 
+  it.each([
+    ['  ', 'auto'],
+    ['F e', 'symbol'],
+    ['ir on', 'auto'],
+    ['heliu', 'name'],
+    ['Fe', 'name'],
+    ['iron', 'symbol'],
+  ] as const)('keeps %j unmatched in %s mode', async (query, by) => {
+    const result = await runToolContract(refElementLookup, { query, by });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: {
+          reason: 'no_match',
+          recovery: { hint: expect.stringContaining('ref_element_search') },
+        },
+      },
+    });
+    expect(expectText(result.content)).toContain('(reason no_match');
+  });
+
+  it.each([
+    [' Fe ', 'auto', 'Fe', 'Iron', 26],
+    ['\tfE\n', 'symbol', 'Fe', 'Iron', 26],
+    [' iron ', 'auto', 'Fe', 'Iron', 26],
+    ['\u00a0IRON\u00a0', 'name', 'Fe', 'Iron', 26],
+    [' Aluminium ', 'auto', 'Al', 'Aluminum', 13],
+    [' Caesium ', 'name', 'Cs', 'Cesium', 55],
+    [' Sulphur ', 'name', 'S', 'Sulfur', 16],
+    [' heliu ', 'auto', 'He', 'Helium', 2],
+  ] as const)('ignores outer whitespace in %j (%s)', async (query, by, symbol, name, number) => {
+    const result = await runToolContract(refElementLookup, { query, by });
+    expect(result.structuredContent).toMatchObject({ symbol, name, number });
+    expect(expectText(result.content)).toContain(`# ${symbol} — ${name} (Z=${number})`);
+  });
+
   it('looks up a zero-padded atomic number on both response surfaces', async () => {
     const result = await runToolContract(refElementLookup, { query: '006', by: 'number' });
     expect(result.isError).toBeFalsy();

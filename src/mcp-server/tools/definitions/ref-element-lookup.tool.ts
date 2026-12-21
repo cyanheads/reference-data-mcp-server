@@ -18,7 +18,7 @@ export const refElementLookup = tool('ref_element_lookup', {
     query: z
       .string()
       .describe(
-        'Element name (e.g., "tungsten"), chemical symbol (e.g., "W"), or atomic number as a string of ASCII digits (e.g., "74").',
+        'Element name (e.g., "tungsten") or chemical symbol (e.g., "W"), ignoring surrounding whitespace. For an atomic number, use only ASCII digits (e.g., "74").',
       ),
     by: z
       .enum(['auto', 'name', 'symbol', 'number'])

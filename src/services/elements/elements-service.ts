@@ -49,45 +49,29 @@ export class ElementsService {
   ): ElementRecord | undefined {
     ctx.log.debug('Element lookup', { query, by });
 
-    let result: ElementRecord | undefined;
-
-    if (by === 'number' || (by === 'auto' && typeof query === 'number')) {
-      result = this.getByNumber(query);
-    } else if (by === 'symbol') {
-      result = this.bySymbol.get(String(query).toLowerCase());
-    } else if (by === 'name') {
-      result = this.resolveName(String(query));
-    } else {
-      // auto: try number, then symbol, then name
-      result = this.getByNumber(query);
-      if (!result) result = this.bySymbol.get(String(query).toLowerCase());
-      if (!result) result = this.resolveName(String(query));
-      // Fuzzy name match
-      if (!result) {
-        const lower = String(query).toLowerCase();
-        for (const [name, el] of this.byName) {
-          if (name.startsWith(lower)) {
-            result = el;
-            break;
-          }
-        }
-      }
+    // Atomic numbers must be all digits before any text normalization.
+    if (by === 'number' || by === 'auto') {
+      const element = this.getByNumber(query);
+      if (element || by === 'number') return element;
     }
 
-    return result;
-  }
+    const key = String(query).trim().toLowerCase();
+    if (!key) return undefined;
+    if (by !== 'name') {
+      const element = this.bySymbol.get(key);
+      if (element || by === 'symbol') return element;
+    }
 
-  /**
-   * Resolve a name query to a record: exact stored name first, then the international /
-   * IUPAC spelling alias map. Consulted by both the `name` branch and the `auto` branch so
-   * an alias resolves regardless of the explicit lookup mode.
-   */
-  private resolveName(query: string): ElementRecord | undefined {
-    const lower = query.toLowerCase();
-    const exact = this.byName.get(lower);
+    const exact = this.byName.get(key);
     if (exact) return exact;
-    const aliasSymbol = NAME_ALIASES.get(lower);
-    return aliasSymbol ? this.bySymbol.get(aliasSymbol) : undefined;
+    const alias = NAME_ALIASES.get(key);
+    if (alias) return this.bySymbol.get(alias);
+    if (by === 'auto') {
+      for (const [name, element] of this.byName) {
+        if (name.startsWith(key)) return element;
+      }
+    }
+    return undefined;
   }
 
   /**
