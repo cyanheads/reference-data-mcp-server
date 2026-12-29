@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.0](changelog/0.6.x/0.6.0.md) — 2026-12-29 · ⚠️ Breaking
+
+Use the same timezone rules on Bun and Node, look up all 355 CODATA quantities and search Unicode characters by name.
+
 ## [0.5.1](changelog/0.5.x/0.5.1.md) — 2026-12-20
 
 Convert element densities and nautical miles, and avoid selecting a city timezone for a country such as Armenia.
