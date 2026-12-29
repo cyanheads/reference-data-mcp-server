@@ -62,7 +62,7 @@ describe('enrichment Markdown', () => {
     expect(result.structuredContent).toMatchObject({
       appliedFilters: { category: '*missing* [x](https://example.com)' },
       notice:
-        'No elements matched filters: category="*missing* [x](https://example.com)". Valid categories: alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide, actinide, or halogen (group 17).',
+        'No elements matched filters: category="*missing* [x](https://example.com)". Valid categories: alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide, actinide, metal, nonmetal, rare earth, rare earth metal, or halogen (group 17).',
     });
     const text = expectAllText(result.content);
     const tokens = new MarkdownIt('commonmark').parse(text, {});
@@ -79,7 +79,7 @@ describe('enrichment Markdown', () => {
       ' 0',
       'Applied Filters:',
       ' category="*missing* [x](https://example.com)"',
-      'No elements matched filters: category="*missing* [x](https://example.com)". Valid categories: alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide, actinide, or halogen (group 17).',
+      'No elements matched filters: category="*missing* [x](https://example.com)". Valid categories: alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide, actinide, metal, nonmetal, rare earth, rare earth metal, or halogen (group 17).',
     ]);
   });
 

@@ -5,13 +5,14 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { elementOutput } from '@/services/elements/element-schema.js';
 import { DATASET_VERSION, getElementsService } from '@/services/elements/elements-service.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
 
 export const refElementLookup = tool('ref_element_lookup', {
   title: 'Element Lookup',
   description:
-    'Look up a periodic table element by name, chemical symbol, or atomic number. Returns the full data record: atomic number, symbol, name, atomic mass (in unified atomic mass units), electron configuration, group, period, block, category (e.g., "noble gas", "transition metal"), Pauling electronegativity, density (g/cm³), melting and boiling points in kelvin, and discovery year. Properties unavailable for synthetic or insufficiently studied elements are returned as null.',
+    'Look up a periodic table element by name, chemical symbol or atomic number. Includes atomic mass, electron configuration, group, period, block, category, oxidation states, ionization energy, electron affinity, van der Waals radius, Pauling electronegativity, density, melting and boiling points, phase and discovery data. Unknown properties are null.',
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
@@ -26,84 +27,7 @@ export const refElementLookup = tool('ref_element_lookup', {
       .describe('Lookup mode: auto tries atomic number, then symbol, then name.'),
   }),
 
-  output: z.object({
-    number: z.number().int().describe('Atomic number (proton count).'),
-    symbol: z.string().describe('Chemical symbol (e.g., "Fe").'),
-    name: z.string().describe('IUPAC element name.'),
-    atomic_mass: z
-      .number()
-      .nullable()
-      .describe(
-        'Standard atomic mass in unified atomic mass units (u). Null for unstable elements with no standard mass.',
-      ),
-    atomic_mass_estimated: z
-      .boolean()
-      .describe(
-        'True when the atomic mass is estimated or based on the most stable isotope rather than a natural abundance average.',
-      ),
-    electron_configuration: z
-      .string()
-      .describe(
-        'Electron configuration using noble gas shorthand (e.g., "[Ar]4s2 3d6"; predicted/calculated noted for Z≥109).',
-      ),
-    group: z
-      .number()
-      .int()
-      .nullable()
-      .describe('Periodic table group number (1–18). Null for lanthanides and actinides.'),
-    period: z.number().int().describe('Periodic table period number (1–7).'),
-    block: z.string().describe('Electron block: s, p, d, or f.'),
-    category: z
-      .string()
-      .describe('Element category (e.g., "transition metal", "noble gas", "lanthanide").'),
-    electronegativity_pauling: z
-      .number()
-      .nullable()
-      .describe(
-        'Pauling electronegativity scale value. Null for noble gases and heavy synthetic elements.',
-      ),
-    density_g_per_cm3: z
-      .number()
-      .nullable()
-      .describe(
-        'Density in grams per cubic centimeter at STP. Null for synthetic or poorly studied elements.',
-      ),
-    melting_point_k: z
-      .number()
-      .nullable()
-      .describe(
-        'Melting point in kelvin (helium melts at 0.95 K under elevated pressure). Null for unstable or synthetic elements.',
-      ),
-    boiling_point_k: z
-      .number()
-      .nullable()
-      .describe(
-        'Boiling point in kelvin at standard pressure. Null for unstable or synthetic elements.',
-      ),
-    discovery_year: z
-      .number()
-      .int()
-      .nullable()
-      .describe('Year of discovery. Null for elements known since antiquity.'),
-    discovery_scientists: z
-      .string()
-      .nullable()
-      .describe('Scientist(s) credited with discovery. Null for elements known since antiquity.'),
-    appearance: z
-      .string()
-      .nullable()
-      .describe(
-        'Physical appearance description. Null for synthetic elements not macroscopically observed.',
-      ),
-    phase_at_stp: z
-      .string()
-      .describe(
-        'Phase at standard temperature and pressure: Solid, Liquid, Gas, or predicted phase (e.g., "Expected to be a Solid", "Expected to be a Gas") for superheavy elements.',
-      ),
-    radioactive: z.boolean().describe('True if all isotopes are radioactive (no stable isotopes).'),
-    natural: z.boolean().describe('True if the element occurs naturally on Earth.'),
-    dataset_version: z.string().describe('Data source version identifier.'),
-  }),
+  output: elementOutput,
 
   errors: [
     {
@@ -127,7 +51,7 @@ export const refElementLookup = tool('ref_element_lookup', {
         `No element matched "${escapeCallerText(input.query)}". Use ref_element_search to browse by category, or check the IUPAC name or symbol spelling.`,
       );
     }
-    return { ...el, dataset_version: DATASET_VERSION };
+    return { ...structuredClone(el), dataset_version: DATASET_VERSION };
   },
 
   format: (result) => {
@@ -136,6 +60,10 @@ export const refElementLookup = tool('ref_element_lookup', {
       `**Category:** ${result.category} | **Period:** ${result.period} | **Group:** ${result.group ?? 'N/A'} | **Block:** ${result.block}`,
       `**Atomic mass:** ${result.atomic_mass != null ? `${result.atomic_mass} u${result.atomic_mass_estimated ? ' (estimated)' : ''}` : 'N/A'}`,
       `**Electron configuration:** ${result.electron_configuration}`,
+      `**Oxidation states:** ${result.oxidation_states?.join(', ') ?? 'N/A'}`,
+      `**Ionization energy:** ${result.ionization_energy_ev == null ? 'N/A' : `${result.ionization_energy_ev} eV`}`,
+      `**van der Waals radius:** ${result.atomic_radius_pm == null ? 'N/A' : `${result.atomic_radius_pm} pm`}`,
+      `**Electron affinity:** ${result.electron_affinity_ev == null ? 'N/A' : `${result.electron_affinity_ev} eV`}`,
       `**Phase at STP:** ${result.phase_at_stp}`,
       `**Radioactive:** ${result.radioactive ? 'Yes' : 'No'} | **Natural:** ${result.natural ? 'Yes' : 'No'}`,
       '',

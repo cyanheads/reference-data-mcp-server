@@ -9,6 +9,24 @@ import type { ElementRecord, ElementSummary } from './types.js';
 
 export { DATASET_VERSION };
 
+/** One property and display unit for each inclusive range filter. */
+export const ranges = [
+  ['atomic_number_range', 'number', 'Z', ''],
+  ['atomic_mass_range', 'atomic_mass', 'mass', ' u'],
+  ['melting_point_k_range', 'melting_point_k', 'melting point', ' K'],
+  ['boiling_point_k_range', 'boiling_point_k', 'boiling point', ' K'],
+  ['density_range', 'density_g_per_cm3', 'density', ' g/cm³'],
+  ['electronegativity_range', 'electronegativity_pauling', 'electronegativity', ''],
+] as const;
+
+type RangeKey = (typeof ranges)[number][0];
+type Bounds = { min?: number | undefined; max?: number | undefined };
+
+/** Active search filters, preserving caller category spelling. */
+export type ElementFilters = { category?: string; group?: number; period?: number } & Partial<
+  Record<RangeKey, Bounds>
+>;
+
 /**
  * International / IUPAC name spellings that diverge from the dataset's en-US forms, mapped
  * to the stored element's lowercase symbol. The periodic-table dataset stores American
@@ -74,79 +92,95 @@ export class ElementsService {
     return undefined;
   }
 
-  /**
-   * Matches category: "halogen(s)" maps to group 17; otherwise prefers exact match across the
-   * normalized value and simple plural stems (length >= 4 to avoid empty stems) before
-   * substring fallback so "transition metal(s)" does not match "post-transition metal".
-   */
-  private filterByCategory(categoryLower: string): ElementRecord[] {
-    if (categoryLower === 'halogen' || categoryLower === 'halogens') {
-      return this.all.filter((el) => el.group === 17);
+  /** Named families and exact categories take precedence over word-start partials. */
+  private filterByCategory(category: string): ElementRecord[] {
+    switch (category) {
+      case 'halogen':
+      case 'halogens':
+        return this.all.filter((el) => el.group === 17);
+      case 'metal':
+      case 'metals':
+        return this.all.filter(
+          (el) =>
+            el.category.endsWith(' metal') ||
+            el.category === 'lanthanide' ||
+            el.category === 'actinide',
+        );
+      case 'nonmetal':
+      case 'nonmetals':
+      case 'non-metal':
+      case 'non-metals':
+        return this.all.filter(
+          (el) => el.category === 'reactive nonmetal' || el.category === 'noble gas',
+        );
+      case 'rare earth':
+      case 'rare earths':
+      case 'rare earth metal':
+      case 'rare earth metals':
+      case 'rare-earth':
+      case 'rare-earths':
+      case 'rare-earth metal':
+      case 'rare-earth metals':
+      case 'rare earth element':
+      case 'rare earth elements':
+      case 'rare-earth element':
+      case 'rare-earth elements':
+        return this.all.filter(
+          (el) => el.symbol === 'Sc' || el.symbol === 'Y' || el.category === 'lanthanide',
+        );
     }
-    const exactCandidates = new Set<string>([categoryLower]);
-    if (categoryLower.length >= 4) {
-      if (categoryLower.endsWith('s')) exactCandidates.add(categoryLower.slice(0, -1));
-      if (categoryLower.endsWith('es')) exactCandidates.add(categoryLower.slice(0, -2));
-    }
-    const exact = this.all.filter((el) => exactCandidates.has(el.category.toLowerCase()));
-    return exact.length > 0
-      ? exact
-      : this.all.filter((el) => el.category.toLowerCase().includes(categoryLower));
+    const exact = this.all.filter(
+      (el) =>
+        category === el.category ||
+        category === el.category + (el.category === 'noble gas' ? 'es' : 's'),
+    );
+    if (exact.length) return exact;
+    const afterSpace = ` ${category}`;
+    const afterHyphen = `-${category}`;
+    return this.all.filter(
+      ({ category: name }) =>
+        name.startsWith(category) || name.includes(afterSpace) || name.includes(afterHyphen),
+    );
   }
 
-  search(
-    opts: {
-      category?: string;
-      group?: number;
-      period?: number;
-      atomic_number_range?: { min: number; max: number };
-      atomic_mass_range?: { min: number; max: number };
-    },
-    ctx: Context,
-  ): { results: ElementSummary[]; total_matches: number } {
-    const { category, group, period, atomic_number_range, atomic_mass_range } = opts;
-
-    const categoryLower = category?.trim().toLowerCase();
-
-    if (
-      !categoryLower &&
-      group == null &&
-      period == null &&
-      !atomic_number_range &&
-      !atomic_mass_range
-    ) {
-      return { results: [], total_matches: 0 };
-    }
-
+  search(opts: ElementFilters, ctx: Context) {
     ctx.log.debug('Element search', opts);
-
-    const categoryFilter = categoryLower ? this.filterByCategory(categoryLower) : this.all;
-
-    const matched = categoryFilter.filter((el) => {
-      if (group != null && el.group !== group) return false;
-      if (period != null && el.period !== period) return false;
-      if (atomic_number_range) {
-        if (el.number < atomic_number_range.min || el.number > atomic_number_range.max)
-          return false;
-      }
-      if (atomic_mass_range && el.atomic_mass != null) {
-        if (el.atomic_mass < atomic_mass_range.min || el.atomic_mass > atomic_mass_range.max)
-          return false;
-      }
-      return true;
-    });
-
-    return {
-      results: matched.map((el) => ({
-        number: el.number,
-        symbol: el.symbol,
-        name: el.name,
-        atomic_mass: el.atomic_mass,
-        atomic_mass_estimated: el.atomic_mass_estimated,
-        category: el.category,
-      })),
-      total_matches: matched.length,
-    };
+    const category = opts.category?.trim().toLowerCase();
+    const candidates = (category ? this.filterByCategory(category) : this.all).filter(
+      (el) =>
+        (opts.group == null || el.group === opts.group) &&
+        (opts.period == null || el.period === opts.period),
+    );
+    const missing: string[] = [];
+    let matched = candidates;
+    for (const [key, property, label] of ranges) {
+      const bounds = opts[key];
+      if (!bounds) continue;
+      // Count independently against the same population even when a prior range has no matches.
+      const count = candidates.filter((el) => el[property] == null).length;
+      if (count) missing.push(`${label}: ${count}`);
+      matched = matched.filter((el) => {
+        const value = el[property];
+        return (
+          value != null &&
+          (bounds.min == null || value >= bounds.min) &&
+          (bounds.max == null || value <= bounds.max)
+        );
+      });
+    }
+    const results: ElementSummary[] = matched.map((el) => ({
+      number: el.number,
+      symbol: el.symbol,
+      name: el.name,
+      atomic_mass: el.atomic_mass,
+      atomic_mass_estimated: el.atomic_mass_estimated,
+      category: el.category,
+      melting_point_k: el.melting_point_k,
+      boiling_point_k: el.boiling_point_k,
+      density_g_per_cm3: el.density_g_per_cm3,
+      electronegativity_pauling: el.electronegativity_pauling,
+    }));
+    return { results, missing };
   }
 
   /** Look up an atomic number, accepting a string only when it consists of ASCII digits. */

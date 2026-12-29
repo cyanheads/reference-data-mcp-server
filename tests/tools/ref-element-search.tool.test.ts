@@ -14,6 +14,190 @@ beforeAll(() => {
 });
 
 describe('refElementSearch', () => {
+  it.each([
+    ['metal', 92],
+    ['metals', 92],
+    ['nonmetal', 18],
+    ['nonmetals', 18],
+    ['non-metal', 18],
+    ['non-metals', 18],
+    ['rare-earth', 17],
+    ['rare-earths', 17],
+    ['rare-earth metal', 17],
+    ['rare-earth metals', 17],
+    ['rare-earth elements', 17],
+    ['rare earth element', 17],
+    ['Rare Earth Elements', 17],
+    ['rare earth', 17],
+    ['rare earths', 17],
+    ['rare earth metal', 17],
+    ['  Rare Earth Metals  ', 17],
+    ['ansition', 0],
+    ['gas', 7],
+  ] as const)('matches %s at category boundaries', async (category, totalMatches) => {
+    const result = await runToolContract(refElementSearch, { category });
+    expect(result.structuredContent).toMatchObject({ totalMatches, appliedFilters: { category } });
+    const text = expectAllText(result.content);
+    expect(text).toContain(category);
+    if (totalMatches === 92) {
+      for (const name of ['Uranium', 'Cerium', 'Iron']) expect(text).toContain(name);
+      for (const name of ['Oxygen', 'Chlorine', 'Silicon']) expect(text).not.toContain(name);
+    }
+    if (totalMatches === 17)
+      for (const name of ['Scandium', 'Yttrium', 'Lutetium']) expect(text).toContain(name);
+    if (totalMatches === 18)
+      for (const name of ['Oxygen', 'Oganesson']) expect(text).toContain(name);
+  });
+
+  it('filters rare earths to group 3 and counts unknown values in only the selected period', async () => {
+    const result = await runToolContract(refElementSearch, { category: 'rare earths', group: 3 });
+    expect(result.structuredContent).toMatchObject({
+      totalMatches: 3,
+      results: [{ symbol: 'Sc' }, { symbol: 'Y' }, { symbol: 'Lu' }],
+    });
+    const partial = await runToolContract(refElementSearch, {
+      category: 'nonmetal',
+      period: 1,
+      electronegativity_range: { min: 0 },
+    });
+    expect(partial.structuredContent).toMatchObject({
+      totalMatches: 1,
+      results: [{ symbol: 'H' }],
+      notice: expect.stringContaining('electronegativity: 1'),
+    });
+    expect(expectAllText(partial.content)).toContain('electronegativity: 1');
+  });
+
+  it('finds lithium at the exact abridged mass', async () => {
+    const result = await runToolContract(refElementSearch, {
+      atomic_mass_range: { min: 6.94, max: 6.94 },
+    });
+    expect(result.structuredContent).toMatchObject({
+      totalMatches: 1,
+      results: [{ symbol: 'Li', atomic_mass: 6.94 }],
+    });
+    expect(expectAllText(result.content)).toContain('6.94 u');
+  });
+
+  it('counts unknown values before bounds and returns the known high-melting transition metals', async () => {
+    const appliedFilters = { category: 'transition metal', melting_point_k_range: { min: 2800 } };
+    const result = await runToolContract(refElementSearch, appliedFilters);
+    expect(result.structuredContent).toMatchObject({
+      totalMatches: 5,
+      appliedFilters,
+      results: ['Mo', 'Ta', 'W', 'Re', 'Os'].map((symbol) => ({ symbol })),
+      notice: expect.stringContaining('melting point: 8'),
+    });
+    const text = expectAllText(result.content);
+    for (const value of ['2896 K', '3695 K', 'melting point: 8', '≥2800 K'])
+      expect(text).toContain(value);
+  });
+
+  it('combines six inclusive ranges with group, period and category', async () => {
+    const appliedFilters = {
+      category: ' Metals ',
+      group: 6,
+      period: 6,
+      atomic_number_range: { min: 74 },
+      atomic_mass_range: { max: 183.84 },
+      melting_point_k_range: { min: 3695 },
+      boiling_point_k_range: { max: 5828 },
+      density_range: { min: 0, max: 19.3 },
+      electronegativity_range: { min: 2.36, max: 2.36 },
+    };
+    const result = await runToolContract(refElementSearch, appliedFilters);
+    expect(result.structuredContent).toMatchObject({
+      totalMatches: 1,
+      appliedFilters,
+      results: [
+        {
+          symbol: 'W',
+          melting_point_k: 3695,
+          boiling_point_k: 5828,
+          density_g_per_cm3: 19.3,
+          electronegativity_pauling: 2.36,
+        },
+      ],
+    });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+    const text = expectAllText(result.content);
+    for (const value of ['≥74', '≤183.84 u', '≥3695 K', '≤5828 K', '0–19.3 g/cm³', '2.36–2.36'])
+      expect(text).toContain(value);
+  });
+
+  it('keeps unfiltered missing properties, ignoring empty ranges', async () => {
+    const result = await runToolContract(refElementSearch, {
+      atomic_number_range: { min: 118 },
+      density_range: {},
+    });
+    expect(expectRecord(result.structuredContent).appliedFilters).toEqual({
+      atomic_number_range: { min: 118 },
+    });
+    expect(result.structuredContent).toMatchObject({
+      results: [
+        {
+          symbol: 'Og',
+          density_g_per_cm3: null,
+          melting_point_k: null,
+          boiling_point_k: null,
+          electronegativity_pauling: null,
+        },
+      ],
+    });
+    expect(expectAllText(result.content).match(/N\/A/g)).toHaveLength(4);
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it('combines zero-result guidance and independent missing counts even after an impossible bound', async () => {
+    const filters = {
+      atomic_number_range: { max: 0 },
+      melting_point_k_range: { min: 0 },
+      boiling_point_k_range: { min: 0 },
+      density_range: { min: 0 },
+      electronegativity_range: { min: 0 },
+    };
+    const result = await runToolContract(refElementSearch, filters);
+    expect(result.structuredContent).toMatchObject({
+      totalMatches: 0,
+      results: [],
+      appliedFilters: filters,
+    });
+    for (const value of [
+      'No elements matched',
+      'melting point: 15',
+      'boiling point: 25',
+      'density: 22',
+      'electronegativity: 23',
+      '≤0',
+    ]) {
+      expect(expectRecord(result.structuredContent).notice).toContain(value);
+      expect(expectAllText(result.content)).toContain(value);
+    }
+  });
+
+  it('rejects only empty ranges with recovery on both surfaces', async () => {
+    const result = await runToolContract(refElementSearch, {
+      category: ' ',
+      atomic_mass_range: {},
+      density_range: {},
+    });
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'no_filters', recovery: { hint: expect.stringContaining('min') } } },
+    });
+    expect(expectAllText(result.content)).toContain('no_filters');
+    expect(expectAllText(result.content)).toContain('min');
+  });
+
+  it.each([
+    ['alkali', 12],
+    ['transition', 50],
+    ['transition metals', 34],
+    ['halogens', 6],
+  ] as const)('retains the %s subset', async (category, totalMatches) => {
+    const result = await runToolContract(refElementSearch, { category });
+    expect(result.structuredContent).toMatchObject({ totalMatches, appliedFilters: { category } });
+    expect(expectAllText(result.content)).toContain(category);
+  });
   it('filters by category', async () => {
     const ctx = createMockContext({ errors: refElementSearch.errors });
     const input = refElementSearch.input.parse({ category: 'noble gas' });
@@ -92,6 +276,10 @@ describe('refElementSearch', () => {
           symbol: 'He',
           name: 'Helium',
           atomic_mass: 4.0026,
+          melting_point_k: 0.95,
+          boiling_point_k: 4.22,
+          density_g_per_cm3: 0.0001785,
+          electronegativity_pauling: null,
           atomic_mass_estimated: false,
           category: 'noble gas',
         },
@@ -100,6 +288,10 @@ describe('refElementSearch', () => {
           symbol: 'Ne',
           name: 'Neon',
           atomic_mass: 20.18,
+          melting_point_k: 24.56,
+          boiling_point_k: 27.07,
+          density_g_per_cm3: 0.0008999,
+          electronegativity_pauling: null,
           atomic_mass_estimated: false,
           category: 'noble gas',
         },

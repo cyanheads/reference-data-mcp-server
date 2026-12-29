@@ -15,6 +15,72 @@ beforeAll(() => {
 });
 
 describe('refElementLookup', () => {
+  it('returns oxidation states a caller can change without altering later answers', async () => {
+    const ctx = createMockContext({ errors: refElementLookup.errors });
+    const input = refElementLookup.input.parse({ query: 'Fe' });
+    const first = await refElementLookup.handler(input, ctx);
+    first.oxidation_states?.push('+9');
+    expect((await refElementLookup.handler(input, ctx)).oxidation_states).toEqual(['+3', '+2']);
+  });
+
+  it('states the conditions of density and boiling point', () => {
+    const { density_g_per_cm3, boiling_point_k } = refElementLookup.output.shape;
+    expect(density_g_per_cm3.description).toContain('at STP');
+    expect(boiling_point_k.description).toContain('at standard pressure');
+  });
+
+  it.each([
+    ['Co', 58.933194, false],
+    ['Li', 6.94, false],
+    ['Ar', 39.95, false],
+    ['Pb', 207.2, false],
+    ['Fe', 55.845, false],
+    ['Cu', 63.546, false],
+    ['Tc', 96.906366, true],
+    ['Fl', 291.195, true],
+  ] as const)(
+    'uses the selected atomic weight for %s',
+    async (query, atomic_mass, atomic_mass_estimated) => {
+      const result = await runToolContract(refElementLookup, { query });
+      expect(result.structuredContent).toMatchObject({
+        atomic_mass,
+        atomic_mass_estimated,
+        dataset_version: 'CIAAW 2024 + PubChem Periodic Table (2026-12-29)',
+      });
+      const text = expectText(result.content);
+      expect(text).toContain(`${atomic_mass} u`);
+      expect(text.includes('(estimated)')).toBe(atomic_mass_estimated);
+      expect(text).toContain('CIAAW 2024');
+    },
+  );
+  it.each([
+    ['Fe', ['+3', '+2'], 7.902, 194, 0.163],
+    ['C', ['+4', '+2', '-4'], 11.26, 170, 1.263],
+    ['He', ['0'], 24.587, 140, null],
+    ['Fl', ['6', '4', '2', '1', '0'], null, null, null],
+    ['Nh', null, null, null, null],
+  ] as const)(
+    'preserves signed states, zeros, order and absent values for %s',
+    async (query, oxidation_states, ionization_energy_ev, atomic_radius_pm, electron_affinity_ev) => {
+      const result = await runToolContract(refElementLookup, { query });
+      expect(result.structuredContent).toMatchObject({
+        oxidation_states,
+        ionization_energy_ev,
+        atomic_radius_pm,
+        electron_affinity_ev,
+      });
+      const text = expectText(result.content);
+      expect(text).toContain(`**Oxidation states:** ${oxidation_states?.join(', ') ?? 'N/A'}`);
+      for (const [label, value, unit] of [
+        ['Ionization energy', ionization_energy_ev, 'eV'],
+        ['van der Waals radius', atomic_radius_pm, 'pm'],
+        ['Electron affinity', electron_affinity_ev, 'eV'],
+      ] as const) {
+        expect(text).toContain(`**${label}:** ${value === null ? 'N/A' : `${value} ${unit}`}`);
+      }
+    },
+  );
+
   it('looks up Carbon by name', async () => {
     const ctx = createMockContext({ errors: refElementLookup.errors });
     const input = refElementLookup.input.parse({ query: 'carbon' });
@@ -244,6 +310,10 @@ describe('refElementLookup', () => {
       name: 'Carbon',
       atomic_mass: 12.011,
       atomic_mass_estimated: false,
+      oxidation_states: ['+4', '+2', '-4'],
+      ionization_energy_ev: 11.26,
+      atomic_radius_pm: 170,
+      electron_affinity_ev: 1.263,
       electron_configuration: '[He] 2s2 2p2',
       group: 14,
       period: 2,
@@ -278,6 +348,10 @@ describe('refElementLookup', () => {
       name: 'Carbon',
       atomic_mass: 12.011,
       atomic_mass_estimated: false,
+      oxidation_states: ['+4', '+2', '-4'],
+      ionization_energy_ev: 11.26,
+      atomic_radius_pm: 170,
+      electron_affinity_ev: 1.263,
       electron_configuration: '[He] 2s2 2p2',
       group: 14,
       period: 2,
@@ -308,6 +382,10 @@ describe('refElementLookup', () => {
       name: 'Oganesson',
       atomic_mass: null,
       atomic_mass_estimated: true,
+      oxidation_states: null,
+      ionization_energy_ev: null,
+      atomic_radius_pm: null,
+      electron_affinity_ev: null,
       electron_configuration: '[Rn]7s2 7p6 5f14 6d10 (predicted)',
       group: 18,
       period: 7,

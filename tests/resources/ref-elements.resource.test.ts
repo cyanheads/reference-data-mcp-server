@@ -4,11 +4,14 @@
  */
 
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
-import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { elements } from '@/data/periodic-table.js';
 import { refElementsResource } from '@/mcp-server/resources/definitions/ref-elements.resource.js';
+import { refElementLookup } from '@/mcp-server/tools/definitions/ref-element-lookup.tool.js';
+import { refElementSearch } from '@/mcp-server/tools/definitions/ref-element-search.tool.js';
 import { initElementsService } from '@/services/elements/elements-service.js';
-import { expectSync } from '../test-helpers.js';
+import { expectAllText, expectSync } from '../test-helpers.js';
 import { createResourceReader, watchResourceFailureLogs } from './read-resource.js';
 
 beforeAll(() => {
@@ -232,6 +235,38 @@ describe('refElementsResource', () => {
 
 describe('refElementsResource through resources/read', () => {
   const read = createResourceReader([refElementsResource]);
+
+  it('retains coverage of sparse properties in the PubChem snapshot', () => {
+    expect(elements).toHaveLength(118);
+    expect(elements.filter((r) => r.atomic_mass_estimated)).toHaveLength(34);
+    expect(elements.filter((r) => r.oxidation_states != null)).toHaveLength(117);
+    expect(elements.filter((r) => r.ionization_energy_ev != null)).toHaveLength(102);
+    expect(elements.filter((r) => r.atomic_radius_pm != null)).toHaveLength(99);
+    expect(elements.filter((r) => r.electron_affinity_ev != null)).toHaveLength(57);
+  });
+
+  it.each(Array.from({ length: 118 }, (_, i) => i + 1))(
+    'agrees with lookup and search for Z=%i',
+    async (z) => {
+      const reply = await read(`ref://elements/${z}`);
+      const record = refElementsResource.output!.parse(
+        JSON.parse(reply.result?.contents[0]?.text ?? ''),
+      );
+      const lookup = await runToolContract(refElementLookup, {
+        query: record.symbol,
+        by: 'symbol',
+      });
+      const search = await runToolContract(refElementSearch, {
+        atomic_number_range: { min: z, max: z },
+      });
+      const rows = refElementSearch.output.parse(search.structuredContent).results;
+      expect(rows).toHaveLength(1);
+      expect(record.number).toBe(z);
+      expect(record).toEqual(lookup.structuredContent);
+      expect(record).toMatchObject(rows[0]!);
+      expect(expectAllText(search.content)).toContain(`${record.atomic_mass} u`);
+    },
+  );
 
   it('reads a plain atomic number', async () => {
     const reply = await read('ref://elements/6');

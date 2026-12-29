@@ -1,31 +1,27 @@
 #!/usr/bin/env bun
+
 /**
- * @fileoverview Generates `src/data/periodic-table.ts` from PubChem's Periodic Table JSON
- * combined with committed editorial metadata (periodic structure, 9-category taxonomy,
- * natural/radioactive flags, appearance, and paired discovery credits). Exits non-zero
- * if the emitted module does not match the parsed source verbatim.
- *
- * The PubChem JSON is cached in `.cache/pubchem-periodic-table.json` and downloaded only
- * when missing there.
- *
+ * @fileoverview Combine pinned CIAAW and PubChem snapshots with editorial metadata.
+ * Downloads missing sources to .cache and verifies the generated module.
  * @example
  * // bun run generate:elements
  *
  * @module scripts/generate-periodic-table
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import process from 'node:process';
+import { z } from '@cyanheads/mcp-ts-core';
+import type { ElementRecord } from '../src/services/elements/types.js';
+import { readPinnedSource } from './data-generation.js';
 
-const DATASET_VERSION = 'PubChem Periodic Table (2026)';
-const PUBCHEM_URL = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug/periodictable/JSON';
-const DOWNLOAD_TIMEOUT_MS = 60_000;
+const DATASET_VERSION = 'CIAAW 2024 + PubChem Periodic Table (2026-12-29)';
 const LINE_WIDTH = 100;
 const ELEMENT_COUNT = 118;
 
 const ROOT_DIR = join(import.meta.dirname, '..');
-const CACHE_FILE = join(ROOT_DIR, '.cache', 'pubchem-periodic-table.json');
+
 const OUTPUT_FILE = join(ROOT_DIR, 'src', 'data', 'periodic-table.ts');
 
 type Block = 's' | 'p' | 'd' | 'f';
@@ -52,36 +48,6 @@ type EditorialTuple = readonly [
   discovery_year: number | null,
   discovery_scientists: string | null,
 ];
-
-interface GeneratedElement {
-  appearance: string | null;
-  atomic_mass: number | null;
-  atomic_mass_estimated: boolean;
-  block: string;
-  boiling_point_k: number | null;
-  category: string;
-  density_g_per_cm3: number | null;
-  discovery_scientists: string | null;
-  discovery_year: number | null;
-  electron_configuration: string;
-  electronegativity_pauling: number | null;
-  group: number | null;
-  melting_point_k: number | null;
-  name: string;
-  natural: boolean;
-  number: number;
-  period: number;
-  phase_at_stp: string;
-  radioactive: boolean;
-  symbol: string;
-}
-
-interface PubChemTableResponse {
-  Table?: {
-    Columns?: { Column?: unknown };
-    Row?: unknown;
-  };
-}
 
 /**
  * Editorial metadata absent from or incompatible with PubChem's periodic table JSON:
@@ -1191,8 +1157,26 @@ const EDITORIAL_METADATA: Record<number, EditorialTuple> = {
   ],
 };
 
-await downloadIfMissing();
-const records = buildElements(readFileSync(CACHE_FILE, 'utf8'));
+const [pubchem, standard, abridged] = await Promise.all([
+  snapshot(
+    'pubchem-periodic-table-2026-12-29.json',
+    'https://pubchem.ncbi.nlm.nih.gov/rest/pug/periodictable/JSON',
+    '72172d545a82477cc17e8055182ee3c98ed786361def98fe6c42b98c398015a6',
+  ),
+  snapshot(
+    'ciaaw-2024-standard.html',
+    'https://ciaaw.org/atomic-weights.htm',
+    'b48282594b1fb01eee3cbc9d469ce5e3483b628157ea1b09ede33e3476895cf2',
+  ),
+  snapshot(
+    'ciaaw-2024-abridged.html',
+    'https://ciaaw.org/abridged-atomic-weights.htm',
+    'f9e9554471749c55a624aec55151922470a7f4104c62811eb194fed9731b907d',
+  ),
+]);
+const standardWeights = parseWeights(standard);
+const abridgedWeights = parseWeights(abridged);
+const records = buildElements(pubchem);
 const source = emitModule(records);
 writeFileSync(OUTPUT_FILE, source);
 console.log(
@@ -1204,17 +1188,52 @@ process.exit(verify(records, generated.elements, generated.DATASET_VERSION) ? 0 
 
 // ── Sources ─────────────────────────────────────────────────────────────────
 
-async function downloadIfMissing(): Promise<void> {
-  if (existsSync(CACHE_FILE)) return;
-  mkdirSync(dirname(CACHE_FILE), { recursive: true });
-  const response = await fetch(PUBCHEM_URL, {
-    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-  });
-  if (!response.ok) {
-    throw new Error(`Download of ${PUBCHEM_URL} failed: HTTP ${response.status}.`);
+async function snapshot(name: string, url: string, digest: string): Promise<string> {
+  return (await readPinnedSource(name, url, digest)).toString('utf8');
+}
+
+/** Both pinned tables use one row per atomic number with the weight in column four. */
+function parseWeights(html: string) {
+  const weights = new Map<number, { symbol: string; weight: string }>();
+  for (const line of html.split('\n')) {
+    if (!line.startsWith('<tr><td>')) continue;
+    const cells = line.split('<td>').map((cell) => cell.split('</td>')[0]?.trim());
+    const number = Number(cells[1]);
+    const symbol = cells[2];
+    const weight = cells[4]?.replaceAll('&nbsp;', '').replaceAll(' ', '');
+    if (number !== weights.size + 1 || !symbol || !weight)
+      throw new Error(`Invalid CIAAW row for Z=${number}.`);
+    weights.set(number, { symbol, weight });
   }
-  writeFileSync(CACHE_FILE, Buffer.from(await response.arrayBuffer()));
-  console.log(`downloaded ${PUBCHEM_URL}`);
+  if (weights.size !== ELEMENT_COUNT) throw new Error(`Invalid CIAAW row count: ${weights.size}.`);
+  return weights;
+}
+
+function atomicMass(
+  number: number,
+  symbol: string,
+  pubChemWeight: string,
+  estimated: boolean,
+): number {
+  const standard = standardWeights.get(number);
+  const abridged = abridgedWeights.get(number);
+  if (standard?.symbol !== symbol || abridged?.symbol !== symbol)
+    throw new Error(`CIAAW symbol mismatch at Z=${number} (${symbol}).`);
+  if (
+    (standard.weight === '&mdash;') !== estimated ||
+    (abridged.weight === '&mdash;') !== estimated
+  )
+    throw new Error(`Inconsistent weight availability for ${symbol}.`);
+  // Parentheses are uncertainty in the last digits. An interval uses the abridged value, never its midpoint.
+  const raw = estimated
+    ? pubChemWeight
+    : standard.weight.startsWith('[')
+      ? abridged.weight.split('&plusmn;')[0]
+      : standard.weight.split('(')[0];
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0)
+    throw new Error(`Invalid atomic weight for ${symbol}.`);
+  return value;
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────────
@@ -1235,17 +1254,23 @@ function requireText(raw: string, label: string): string {
   return trimmed;
 }
 
-function buildElements(jsonText: string): GeneratedElement[] {
-  const payload = JSON.parse(jsonText) as PubChemTableResponse;
-  const rawColumns = payload.Table?.Columns?.Column;
-  const rawRows = payload.Table?.Row;
-  if (!Array.isArray(rawColumns) || !Array.isArray(rawRows)) {
-    throw new Error('Unexpected PubChem periodic table JSON shape: missing Table.Columns or Row.');
-  }
+function buildElements(jsonText: string): ElementRecord[] {
+  const {
+    Table: {
+      Columns: { Column: rawColumns },
+      Row: rawRows,
+    },
+  } = z
+    .object({
+      Table: z.object({
+        Columns: z.object({ Column: z.array(z.string()) }),
+        Row: z.array(z.object({ Cell: z.array(z.string()) })),
+      }),
+    })
+    .parse(JSON.parse(jsonText));
 
   const columnIndex = new Map<string, number>();
   for (const [idx, col] of rawColumns.entries()) {
-    if (typeof col !== 'string') throw new Error(`Non-string column name at index ${idx}.`);
     columnIndex.set(col, idx);
   }
 
@@ -1254,6 +1279,10 @@ function buildElements(jsonText: string): GeneratedElement[] {
     'Symbol',
     'Name',
     'AtomicWeight',
+    'OxidationStates',
+    'AtomicRadius',
+    'IonizationEnergy',
+    'ElectronAffinity',
     'ElectronConfiguration',
     'Electronegativity',
     'StandardState',
@@ -1271,12 +1300,9 @@ function buildElements(jsonText: string): GeneratedElement[] {
     return cells[idx] ?? '';
   };
 
-  const results: GeneratedElement[] = [];
-  for (const [rowIdx, row] of rawRows.entries()) {
-    const cells = (row as { Cell?: unknown }).Cell;
-    if (!Array.isArray(cells) || !cells.every((c): c is string => typeof c === 'string')) {
-      throw new Error(`Invalid Cell array at PubChem row ${rowIdx}.`);
-    }
+  const results: ElementRecord[] = [];
+  for (const [rowIdx, { Cell: cells }] of rawRows.entries()) {
+    if (cells.length !== rawColumns.length) throw new Error(`Incomplete PubChem row ${rowIdx}.`);
 
     const num = Number(cell(cells, 'AtomicNumber'));
     if (!Number.isInteger(num) || num < 1 || num > ELEMENT_COUNT) {
@@ -1301,13 +1327,26 @@ function buildElements(jsonText: string): GeneratedElement[] {
 
     const symbol = requireText(cell(cells, 'Symbol'), `Z=${num} Symbol`);
     const name = requireText(cell(cells, 'Name'), `Z=${num} Name`);
+    const states = cell(cells, 'OxidationStates').trim();
 
     results.push({
       number: num,
       symbol,
       name,
-      atomic_mass: parseOptionalNumber(cell(cells, 'AtomicWeight'), `${symbol}.AtomicWeight`),
+      atomic_mass: atomicMass(num, symbol, cell(cells, 'AtomicWeight'), atomic_mass_estimated),
       atomic_mass_estimated,
+      oxidation_states: states
+        ? states.split(',').map((state) => requireText(state, `${symbol}.OxidationStates`))
+        : null,
+      ionization_energy_ev: parseOptionalNumber(
+        cell(cells, 'IonizationEnergy'),
+        `${symbol}.IonizationEnergy`,
+      ),
+      atomic_radius_pm: parseOptionalNumber(cell(cells, 'AtomicRadius'), `${symbol}.AtomicRadius`),
+      electron_affinity_ev: parseOptionalNumber(
+        cell(cells, 'ElectronAffinity'),
+        `${symbol}.ElectronAffinity`,
+      ),
       electron_configuration: requireText(
         cell(cells, 'ElectronConfiguration'),
         `${symbol}.ElectronConfiguration`,
@@ -1351,80 +1390,38 @@ function formatString(value: string): string {
   return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
 }
 
-function formatValue(value: string | number | boolean | null): string {
+function formatValue(value: ElementRecord[keyof ElementRecord]): string {
+  if (Array.isArray(value)) return `[${value.map(formatString).join(', ')}]`;
   if (value === null) return 'null';
   if (typeof value === 'string') return formatString(value);
   return String(value);
 }
 
-function formatProp(key: string, value: string | number | boolean | null): string {
+function formatProp(key: string, value: ElementRecord[keyof ElementRecord]): string {
   const rendered = formatValue(value);
   const single = `    ${key}: ${rendered},`;
   if (single.length <= LINE_WIDTH) return single;
   return `    ${key}:\n      ${rendered},`;
 }
 
-function emitModule(records: GeneratedElement[]): string {
+function emitModule(records: ElementRecord[]): string {
   const header = [
     '/**',
-    ' * @fileoverview Periodic table data — 118 elements with full property sets.',
-    ` * Generated by scripts/generate-periodic-table.ts from PubChem Periodic Table JSON`,
-    ' * combined with committed editorial metadata. Do not edit by hand: run',
-    ' * `bun run generate:elements`.',
+    ' * @fileoverview Periodic table from CIAAW, PubChem and editorial metadata.',
+    ' * Generated by scripts/generate-periodic-table.ts. Run `bun run generate:elements`.',
     ' * @module data/periodic-table',
     ' */',
     '',
-    'export interface Element {',
-    '  appearance: string | null;',
-    '  atomic_mass: number | null;',
-    '  atomic_mass_estimated: boolean;',
-    '  block: string;',
-    '  boiling_point_k: number | null;',
-    '  category: string;',
-    '  density_g_per_cm3: number | null;',
-    '  discovery_scientists: string | null;',
-    '  discovery_year: number | null;',
-    '  electron_configuration: string;',
-    '  electronegativity_pauling: number | null;',
-    '  group: number | null;',
-    '  melting_point_k: number | null;',
-    '  name: string;',
-    '  natural: boolean;',
-    '  number: number;',
-    '  period: number;',
-    '  phase_at_stp: string;',
-    '  radioactive: boolean;',
-    '  symbol: string;',
-    '}',
+    "import type { ElementRecord } from '../services/elements/types.js';",
     '',
     `export const DATASET_VERSION = ${formatString(DATASET_VERSION)};`,
     '',
-    'export const elements: Element[] = [',
+    'export const elements: ElementRecord[] = [',
   ];
-
   const body: string[] = [];
   for (const el of records) {
     body.push('  {');
-    body.push(formatProp('number', el.number));
-    body.push(formatProp('symbol', el.symbol));
-    body.push(formatProp('name', el.name));
-    body.push(formatProp('atomic_mass', el.atomic_mass));
-    body.push(formatProp('atomic_mass_estimated', el.atomic_mass_estimated));
-    body.push(formatProp('electron_configuration', el.electron_configuration));
-    body.push(formatProp('group', el.group));
-    body.push(formatProp('period', el.period));
-    body.push(formatProp('block', el.block));
-    body.push(formatProp('category', el.category));
-    body.push(formatProp('electronegativity_pauling', el.electronegativity_pauling));
-    body.push(formatProp('density_g_per_cm3', el.density_g_per_cm3));
-    body.push(formatProp('melting_point_k', el.melting_point_k));
-    body.push(formatProp('boiling_point_k', el.boiling_point_k));
-    body.push(formatProp('discovery_year', el.discovery_year));
-    body.push(formatProp('discovery_scientists', el.discovery_scientists));
-    body.push(formatProp('appearance', el.appearance));
-    body.push(formatProp('phase_at_stp', el.phase_at_stp));
-    body.push(formatProp('radioactive', el.radioactive));
-    body.push(formatProp('natural', el.natural));
+    for (const [key, value] of Object.entries(el)) body.push(formatProp(key, value));
     body.push('  },');
   }
 
@@ -1434,8 +1431,8 @@ function emitModule(records: GeneratedElement[]): string {
 // ── Verification ────────────────────────────────────────────────────────────
 
 function verify(
-  expected: GeneratedElement[],
-  actual: GeneratedElement[],
+  expected: ElementRecord[],
+  actual: ElementRecord[],
   actualVersion: string,
 ): boolean {
   if (actualVersion !== DATASET_VERSION) {
@@ -1454,6 +1451,8 @@ function verify(
       return false;
     }
   }
-  console.log(`ok   all ${expected.length} elements match PubChem + editorial metadata verbatim`);
+  console.log(
+    `ok   all ${expected.length} elements match CIAAW + PubChem + editorial metadata verbatim`,
+  );
   return true;
 }
