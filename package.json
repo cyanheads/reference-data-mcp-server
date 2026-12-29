@@ -38,8 +38,12 @@
     "bundle": "bun run build && npx -y @anthropic-ai/mcpb pack . dist/reference-data-mcp-server.mcpb && bun run scripts/clean-mcpb.ts dist/reference-data-mcp-server.mcpb",
     "changelog:build": "bun run scripts/build-changelog.ts",
     "changelog:check": "bun run scripts/build-changelog.ts --check",
+    "generate:constants": "bun run scripts/generate-constants.ts",
+    "generate:countries": "bun run scripts/generate-countries.ts",
     "generate:elements": "bun run scripts/generate-periodic-table.ts",
+    "generate:media-types": "bun run scripts/generate-mime.ts",
     "generate:timezone-cities": "bun run scripts/generate-timezone-cities.ts",
+    "generate:timezone-rules": "bun run scripts/generate-timezone-rules.ts",
     "generate:unicode": "bun run scripts/generate-unicode-data.ts",
     "publish-mcp": "mcp-publisher login github -token \"$(security find-generic-password -a \"$USER\" -s mcp-publisher-github-pat -w)\" && mcp-publisher publish",
     "release:github": "bun run scripts/release-github.ts",
@@ -87,16 +91,16 @@
     }
   ],
   "license": "Apache-2.0",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "engines": {
-    "bun": ">=1.4.4",
+    "bun": ">=1.5.0",
     "node": ">=24.0.0"
   },
   "publishConfig": {
     "access": "public"
   },
   "dependencies": {
-    "@cyanheads/mcp-ts-core": "^0.13.27",
+    "@cyanheads/mcp-ts-core": "^0.13.29",
     "@vvo/tzdb": "^6.212.0",
     "convert-units": "^2.3.4",
     "countries-list": "^3.4.1",
@@ -105,14 +109,15 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
+    "@opentelemetry/api": "~1.10.0",
     "@socketsecurity/bun-security-scanner": "^1.1.3",
     "@types/markdown-it": "^14.2.0",
     "@types/mime-db": "^1.43.6",
     "@types/node": "^26.6.12",
     "depcheck": "^1.4.7",
     "ignore": "^7.0.18",
-    "markdown-it": "^15.1.1",
+    "markdown-it": "^15.2.2",
     "tsc-alias": "^1.9.12",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
