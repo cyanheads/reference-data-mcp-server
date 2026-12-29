@@ -14,6 +14,97 @@ beforeAll(() => {
 });
 
 describe('refMimeType', () => {
+  it.each([
+    ['application/yaml', ['yaml', 'yml']],
+    ['audio/flac', ['flac']],
+    ['video/matroska', ['mkv']],
+    ['audio/matroska', ['mka']],
+    ['video/matroska-3d', ['mk3d']],
+    ['application/vnd.microsoft.portable-executable', ['exe', 'dll']],
+    ['application/vnd.debian.binary-package', ['deb', 'udeb']],
+    ['application/vnd.jupyter', ['ipynb']],
+    ['application/zstd', ['zst']],
+    ['application/cbor', ['cbor']],
+    ['application/vnd.apache.parquet', ['parquet']],
+    ['application/vnd.sqlite3', ['sqlite', 'sqlite3']],
+    ['application/vnd.apache.arrow.file', ['arrow']],
+    ['application/geopackage+sqlite3', ['gpkg']],
+    ['application/sarif+json', ['sarif', 'sarif.json']],
+  ] as const)('uses the IANA extensions for %s in both directions', async (type, extensions) => {
+    for (const query of [
+      `${type}; charset=utf-8`,
+      ...extensions.map((ext) => ` .${ext.toUpperCase()} `),
+    ]) {
+      const result = await runToolContract(refMimeType, { query });
+      expect(result.structuredContent).toMatchObject({
+        type,
+        extensions,
+        source: 'iana',
+        deprecated: false,
+        replaced_by: null,
+      });
+      const text = expectText(result.content);
+      expect(text).toContain(type);
+      for (const ext of extensions) expect(text).toContain(`.${ext}`);
+    }
+  });
+
+  it.each([
+    ['application/font-woff', 'font/woff'],
+    ['application/javascript', 'text/javascript'],
+    ['text/ecmascript', 'text/javascript'],
+    ['application/vnd.geo+json', 'application/geo+json'],
+    ['application/vnd.ibm.afplinedata', 'application/vnd.afpc.afplinedata'],
+    ['image/x-emf', 'image/emf'],
+    ['message/s-http', null],
+    ['image/hsj2', null],
+  ] as const)('reports IANA deprecation for %s', async (type, replaced_by) => {
+    const result = await runToolContract(refMimeType, { query: type.toUpperCase() });
+    expect(result.structuredContent).toMatchObject({ type, deprecated: true, replaced_by });
+    const [first] = expectText(result.content).split('\n');
+    expect(first).toContain(replaced_by ?? 'no replacement');
+    expect(first).toContain('deprecated');
+  });
+
+  it.each([
+    ['.yaml', true, 'Yes'],
+    ['.yml', true, 'Yes'],
+    ['.ipynb', true, 'Yes'],
+    ['.mkv', false, 'No'],
+    ['.mk3d', false, 'No'],
+    ['.flac', null, 'Unknown'],
+    ['.exe', null, 'Unknown'],
+    ['.deb', null, 'Unknown'],
+    ['.zst', null, 'Unknown'],
+  ] as const)(
+    'keeps the known compressibility of %s under its registered type',
+    async (query, compressible, label) => {
+      const result = await runToolContract(refMimeType, { query });
+      expect(result.structuredContent).toMatchObject({ source: 'iana', compressible });
+      expect(expectText(result.content)).toContain(`**Compressible:** ${label}`);
+    },
+  );
+
+  it('distinguishes old alternatives from current and unregistered types', async () => {
+    const js = await runToolContract(refMimeType, { query: '.js' });
+    expect(js.structuredContent).toMatchObject({
+      type: 'text/javascript',
+      deprecated: false,
+      alternatives: [{ type: 'application/javascript', deprecated: true }],
+    });
+    expect(expectText(js.content)).toMatch(/application\/javascript.*deprecated/);
+    const mks = await runToolContract(refMimeType, { query: '.mks' });
+    expect(mks.structuredContent).toMatchObject({
+      type: 'video/x-matroska',
+      deprecated: false,
+      replaced_by: null,
+    });
+    const db = await runToolContract(refMimeType, { query: '.db' });
+    expect(db.structuredContent).toMatchObject({ error: { data: { reason: 'no_match' } } });
+    const sarif = await runToolContract(refMimeType, { query: '.sarif.json' });
+    expect(sarif.structuredContent).toMatchObject({ compressible: true });
+  });
+
   it('looks up application/json by type string', async () => {
     const ctx = createMockContext({ errors: refMimeType.errors });
     const input = refMimeType.input.parse({ query: 'application/json' });
@@ -108,6 +199,8 @@ describe('refMimeType', () => {
   it('formats output with type, extensions, and compressible', () => {
     const output = {
       type: 'application/json',
+      deprecated: false,
+      replaced_by: null,
       extensions: ['json'],
       compressible: true,
       source: 'iana',
@@ -125,6 +218,8 @@ describe('refMimeType', () => {
   it('formats null compressible as Unknown', () => {
     const output = {
       type: 'application/octet-stream',
+      deprecated: false,
+      replaced_by: null,
       extensions: ['bin'],
       compressible: null,
       source: 'iana',
@@ -138,10 +233,12 @@ describe('refMimeType', () => {
   it('formats alternatives when present', () => {
     const output = {
       type: 'text/javascript',
+      deprecated: false,
+      replaced_by: null,
       extensions: ['js'],
       compressible: true,
       source: 'iana',
-      alternatives: [{ type: 'application/javascript', source: 'iana' }],
+      alternatives: [{ type: 'application/javascript', source: 'iana', deprecated: true }],
       dataset_version: 'mime-db 1.54.0',
     };
     const blocks = refMimeType.format!(output);
@@ -213,8 +310,9 @@ describe('refMimeType', () => {
 
     const exe = await runToolContract(refMimeType, { query: '.exe' });
     expect(exe.structuredContent).toMatchObject({
-      type: 'application/x-msdos-program',
+      type: 'application/vnd.microsoft.portable-executable',
       alternatives: [
+        { type: 'application/x-msdos-program', source: null },
         { type: 'application/x-msdownload', source: 'apache' },
         { type: 'application/octet-stream', source: 'iana' },
       ],
