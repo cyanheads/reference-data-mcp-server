@@ -6,6 +6,7 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
+import { countryOutput, countrySchema, formatCountry } from '@/services/geo/country-schema.js';
 import {
   DATASET_VERSION,
   getGeoService,
@@ -47,14 +48,22 @@ const CountrySummarySchema = z.object({
 export const refGeoSearch = tool('ref_geo_search', {
   title: 'Country Search',
   description:
-    'Search and filter countries by region, subregion, language, currency, or free-text keyword. At least one filter is required. Returns matching country summaries ordered by ISO alpha-2 code. Use ref_geo_lookup to get the full record for a specific result.',
+    'Search by region, subregion, language, currency or keyword. At least one filter is required. Results are ordered by ISO alpha-2 code. Request full detail for complete country records, or use ref_geo_lookup for one country.',
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
+    detail: z
+      .enum(['summary', 'full'])
+      .default('summary')
+      .describe(
+        'Summary returns compact rows. Full adds every country field, including borders, area, currencies and timezone IDs.',
+      ),
     keyword: z
       .string()
       .optional()
-      .describe('Matches against country name, native name, capital city, and subregion.'),
+      .describe(
+        'Matches substrings of country names, native names, capitals and subregions, or a complete alias. Ignores accents and punctuation variants.',
+      ),
     region: z
       .string()
       .optional()
@@ -97,9 +106,18 @@ export const refGeoSearch = tool('ref_geo_search', {
 
   output: z.object({
     results: z
-      .array(CountrySummarySchema.describe('Summary for a matching country.'))
-      .describe('Matching country summaries ordered by ISO alpha-2 code, up to limit.'),
-    dataset_version: z.string().describe('Bundled country dataset version (countries-list).'),
+      .array(
+        z
+          .union([
+            countrySchema
+              .extend({ currency_code: CountrySummarySchema.shape.currency_code })
+              .describe('Full country record with matched currency.'),
+            CountrySummarySchema.strict().describe('Country summary with matched currency.'),
+          ])
+          .describe('A matching country with its primary or matched currency code.'),
+      )
+      .describe('Matching countries ordered by ISO alpha-2 code, up to limit.'),
+    dataset_version: countryOutput.shape.dataset_version,
   }),
 
   // Agent-facing context: total match count, truncation flag, next offset, applied filters, and notices.
@@ -199,7 +217,10 @@ export const refGeoSearch = tool('ref_geo_search', {
       );
     }
 
-    const { results, total_matches } = getGeoService().search(searchOpts, ctx);
+    const { results, total_matches } = getGeoService().search(
+      { ...searchOpts, detail: input.detail },
+      ctx,
+    );
 
     const truncated = input.offset + results.length < total_matches;
     const nextOffset = truncated ? input.offset + results.length : undefined;
@@ -265,6 +286,10 @@ export const refGeoSearch = tool('ref_geo_search', {
   format: (result) => {
     const lines: string[] = [];
     for (const c of result.results) {
+      if ('native_name' in c) {
+        lines.push(...formatCountry(c), `**Currency code:** ${c.currency_code ?? 'N/A'}`);
+        continue;
+      }
       lines.push(`${c.flag} **${c.name}** (${c.alpha2} / ${c.alpha3})`);
       lines.push(
         `  Capital: ${c.capital ?? 'N/A'} | Region: ${c.region} | Currency: ${c.currency_code ?? 'N/A'}`,

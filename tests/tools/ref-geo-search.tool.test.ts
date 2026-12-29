@@ -16,6 +16,148 @@ beforeAll(() => {
 });
 
 describe('refGeoSearch', () => {
+  it('keeps page order, enrichment and matched currencies identical across detail levels', async () => {
+    for (const filters of [
+      { currency: 'EUR', limit: 50 },
+      { keyword: 'a', limit: 101, offset: 0 },
+      { keyword: 'a', limit: 100, offset: 100 },
+      { keyword: 'a', limit: 100, offset: 200 },
+      { keyword: 'a', offset: 249 },
+      { keyword: '... ', region: 'Europe' },
+      {
+        keyword: 'U.K.',
+        language: 'en',
+        region: 'Europe',
+        subregion: 'Northern Europe',
+        currency: 'Pound Sterling',
+      },
+    ]) {
+      const summary = await runToolContract(refGeoSearch, { ...filters, detail: 'summary' });
+      const full = await runToolContract(refGeoSearch, { ...filters, detail: 'full' });
+      const { results: rows, ...meta } = expectRecord(summary.structuredContent);
+      const { results, ...fullMeta } = expectRecord(full.structuredContent);
+      expect(meta).not.toHaveProperty('error');
+      expect(fullMeta).toEqual(meta);
+      if (!Array.isArray(rows) || !Array.isArray(results))
+        throw new Error('Expected country lists');
+      expect(results).toHaveLength(rows.length);
+      if (filters.currency === 'EUR') expect(rows).toHaveLength(37);
+      if (filters.currency === 'Pound Sterling') expect(rows).toMatchObject([{ alpha2: 'GB' }]);
+      for (const [i, row] of rows.entries()) {
+        expect(results[i]).toMatchObject(row);
+        expect(results[i]).toHaveProperty('borders');
+        expect(results[i]).not.toHaveProperty('dataset_version');
+        expect(row).not.toHaveProperty('borders');
+        expect(expectText(full.content)).toContain(`(${row.alpha2} /`);
+      }
+      if (meta.nextOffset)
+        expect(expectAllText(full.content)).toContain(`**Next Offset:** ${meta.nextOffset}`);
+    }
+  });
+
+  it('returns all 252 countries under both their region and subregion', () => {
+    const service = getGeoService();
+    const ctx = createMockContext();
+    for (const c of service.getAllCountries()) {
+      if (!c.subregion) throw new Error(c.alpha2);
+      const page = service.search({ region: c.region, subregion: c.subregion, limit: 100 }, ctx);
+      expect(page.results.some((row) => row.alpha2 === c.alpha2)).toBe(true);
+    }
+  });
+  it('defaults to a seven-field summary, retaining the matched secondary currency', async () => {
+    const result = await runToolContract(refGeoSearch, { currency: 'CHE' });
+    expect(result.structuredContent).toMatchObject({ totalMatches: 1 });
+    expect(expectRecord(result.structuredContent).results).toEqual([
+      {
+        alpha2: 'CH',
+        alpha3: 'CHE',
+        name: 'Switzerland',
+        flag: '🇨🇭',
+        capital: 'Bern',
+        region: 'Europe',
+        currency_code: 'CHE',
+      },
+    ]);
+    expect(expectText(result.content)).toContain('Currency: CHE');
+  });
+
+  it.each([
+    ['UK', 'CI GB GL TO UA'],
+    ['U.K.', 'CI GB GL TO UA'],
+    ['Sudan', 'SD SS'],
+    ['Honduras', 'HN'],
+    ['Pakistan', 'PK'],
+    ['Bogota', 'CO'],
+    ['Brasilia', 'BR'],
+    ['San Jose', 'CR'],
+    ['Turkey', 'TR'],
+    ['...', ''],
+    ['Malabo', ''],
+    ['Ciudad de la Paz', 'GQ'],
+  ])('matches normalized keyword %j without partial aliases', async (keyword, codes) => {
+    const result = await runToolContract(refGeoSearch, { keyword });
+    const rows = refGeoSearch.output.parse(result.structuredContent).results;
+    expect(rows.map((c) => c.alpha2).join(' ')).toBe(codes);
+    for (const row of rows) expect(expectText(result.content)).toContain(row.name);
+    if (!codes) expect(expectAllText(result.content)).toContain('No countries matched');
+  });
+
+  it.each([
+    ['RU', 'Europe'],
+    ['CY TL', 'Asia'],
+    ['IO TF', 'Africa'],
+    ['BV GS', 'Americas'],
+    ['CX CC HM', 'Oceania'],
+  ])('filters %s under %s and its subregion', async (codes, region) => {
+    for (const alpha2 of codes.split(' ')) {
+      const subregion = getGeoService().lookupByAlpha2(alpha2)?.subregion ?? undefined;
+      const result = await runToolContract(refGeoSearch, { region, subregion, limit: 100 });
+      expect(expectRecord(result.structuredContent).results).toContainEqual(
+        expect.objectContaining({ alpha2, region }),
+      );
+      expect(expectText(result.content)).toContain(`(${alpha2} /`);
+    }
+  });
+
+  it('retains the matched currency and renders all country details', async () => {
+    const result = await runToolContract(refGeoSearch, { currency: 'CHE', detail: 'full' });
+    expect(result.structuredContent).toMatchObject({
+      results: [
+        {
+          alpha2: 'CH',
+          currency_code: 'CHE',
+          numeric_code: '756',
+          currencies: expect.arrayContaining([
+            { code: 'CHE', symbol: null, name: 'WIR Euro', numeric_code: '947', minor_units: 2 },
+          ]),
+        },
+      ],
+    });
+    for (const field of [
+      'CHE',
+      '756',
+      '947',
+      'WIR Euro',
+      'minor units: 2',
+      'Europe/Zurich',
+      '+41',
+      '.ch',
+      'Western Europe',
+      'German',
+      'Bern',
+    ])
+      expect(expectText(result.content)).toContain(field);
+  });
+
+  it('requires filters for full detail too', async () => {
+    const result = await runToolContract(refGeoSearch, { detail: 'full' });
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: { reason: 'no_filters', recovery: { hint: expect.stringContaining('keyword') } },
+      },
+    });
+    expect(expectAllText(result.content)).toContain('no_filters');
+  });
   it('searches by region', async () => {
     const ctx = createMockContext({ errors: refGeoSearch.errors });
     const input = refGeoSearch.input.parse({ region: 'Oceania' });
@@ -217,15 +359,15 @@ describe('refGeoSearch', () => {
   });
 
   it.each(['America', ' The AMERICAS '])('pages %s as Americas', async (region) => {
-    for (const offset of [0, 20, 40, 55]) {
+    for (const offset of [0, 20, 40, 55, 57]) {
       const page = await runToolContract(refGeoSearch, { region, offset });
       const canonical = await runToolContract(refGeoSearch, { region: 'Americas', offset });
-      expect(page.structuredContent).toMatchObject({ totalMatches: 55 });
+      expect(page.structuredContent).toMatchObject({ totalMatches: 57 });
       expect(page.structuredContent).toMatchObject({
         results: refGeoSearch.output!.parse(canonical.structuredContent).results,
       });
       expect(expectAllText(page.content)).toContain(
-        offset === 55 ? 'offset 55' : 'Region: Americas',
+        offset === 57 ? 'offset 57' : 'Region: Americas',
       );
     }
   });
@@ -308,7 +450,8 @@ describe('refGeoSearch', () => {
       results: Array<{ alpha2: string; region: string }>;
       totalMatches: number;
     };
-    expect(antStructured.totalMatches).toBe(5);
+    expect(antStructured.totalMatches).toBe(1);
+    expect(antStructured.results[0]?.alpha2).toBe('AQ');
     expect(antStructured.results.every((c) => c.region === 'Antarctic')).toBe(true);
 
     const partial = await runToolContract(refGeoSearch, { region: 'Eur' });
@@ -332,7 +475,7 @@ describe('refGeoSearch', () => {
     expect(badRegStructured.notice).toContain('Oceania');
   });
 
-  it('pages across all 247 matches for keyword="a" using offset and nextOffset on both surfaces', async () => {
+  it('pages across all 248 matches for keyword="a" using offset and nextOffset on both surfaces', async () => {
     const seen = new Set<string>();
 
     const p1 = await runToolContract(refGeoSearch, { keyword: 'a', limit: 100 });
@@ -343,7 +486,7 @@ describe('refGeoSearch', () => {
       nextOffset?: number;
       appliedFilters: Record<string, unknown>;
     };
-    expect(s1.totalMatches).toBe(247);
+    expect(s1.totalMatches).toBe(248);
     expect(s1.results).toHaveLength(100);
     expect(s1.truncated).toBe(true);
     expect(s1.nextOffset).toBe(100);
@@ -377,7 +520,7 @@ describe('refGeoSearch', () => {
       nextOffset?: number;
       appliedFilters: Record<string, unknown>;
     };
-    expect(s3.results).toHaveLength(47);
+    expect(s3.results).toHaveLength(48);
     expect(s3.truncated).toBe(false);
     expect(s3.nextOffset).toBeUndefined();
     expect(s3.appliedFilters.offset).toBe(200);
@@ -385,7 +528,8 @@ describe('refGeoSearch', () => {
     expect(t3).not.toContain('Next Offset');
     for (const r of s3.results) seen.add(r.alpha2);
 
-    expect(seen.size).toBe(247);
+    expect(seen.size).toBe(248);
+    expect(seen.has('GG')).toBe(true); // St. Peter Port → Saint Peter Port
   });
 
   it('clamps limit > 100 with a notice and emits a notice when offset >= totalMatches', async () => {
@@ -406,7 +550,7 @@ describe('refGeoSearch', () => {
     expect(cs.notice).toContain('101');
     expect(cs.notice).toContain('100');
 
-    const pastEnd = await runToolContract(refGeoSearch, { keyword: 'a', offset: 247 });
+    const pastEnd = await runToolContract(refGeoSearch, { keyword: 'a', offset: 248 });
     expect(pastEnd.isError).toBeFalsy();
     const ps = pastEnd.structuredContent as {
       results: unknown[];
@@ -416,10 +560,10 @@ describe('refGeoSearch', () => {
       notice?: string;
     };
     expect(ps.results).toHaveLength(0);
-    expect(ps.totalMatches).toBe(247);
+    expect(ps.totalMatches).toBe(248);
     expect(ps.truncated).toBe(false);
     expect(ps.nextOffset).toBeUndefined();
-    expect(ps.notice).toContain('247');
+    expect(ps.notice).toContain('248');
   });
 
   it('rejects negative offset or non-positive limit at input schema validation', () => {

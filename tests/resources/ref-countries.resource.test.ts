@@ -54,15 +54,12 @@ describe('refCountriesResource', () => {
     expect(result.name).toBe('Japan');
   });
 
-  it('returns capital or empty string for Antarctica', () => {
+  it('returns null for the missing capital of Antarctica', () => {
     const ctx = createMockContext({ errors: refCountriesResource.errors });
     const params = refCountriesResource.params!.parse({ alpha2: 'AQ' });
     const result = expectSync(refCountriesResource.handler(params, ctx));
     expect(result.alpha2).toBe('AQ');
-    // Antarctica: capital is null or empty string depending on dataset
-    expect(
-      result.capital === null || result.capital === '' || typeof result.capital === 'string',
-    ).toBe(true);
+    expect(result.capital).toBeNull();
   });
 
   it('returns currency array with code, name, and symbol', () => {
@@ -94,14 +91,32 @@ describe('refCountriesResource', () => {
       refCountriesResource.handler(refCountriesResource.params!.parse({ alpha2: 'SN' }), ctx),
     );
     expect(sn.currencies).toEqual([
-      { code: 'XOF', name: 'West African CFA Franc', symbol: 'F\u202FCFA' },
+      {
+        code: 'XOF',
+        name: 'West African CFA Franc',
+        symbol: 'F\u202FCFA',
+        numeric_code: '952',
+        minor_units: 0,
+      },
     ]);
 
     const ch = expectSync(
       refCountriesResource.handler(refCountriesResource.params!.parse({ alpha2: 'CH' }), ctx),
     );
-    expect(ch.currencies).toContainEqual({ code: 'CHF', name: 'Swiss Franc', symbol: null });
-    expect(ch.currencies).toContainEqual({ code: 'CHE', name: 'WIR Euro', symbol: null });
+    expect(ch.currencies).toContainEqual({
+      code: 'CHF',
+      name: 'Swiss Franc',
+      symbol: null,
+      numeric_code: '756',
+      minor_units: 2,
+    });
+    expect(ch.currencies).toContainEqual({
+      code: 'CHE',
+      name: 'WIR Euro',
+      symbol: null,
+      numeric_code: '947',
+      minor_units: 2,
+    });
   });
 
   it('returns populated UN M49 subregions for previously-null territories and ZM/ZW', () => {
@@ -234,6 +249,33 @@ describe('refCountriesResource', () => {
 
 describe('refCountriesResource through resources/read', () => {
   const read = createResourceReader([refCountriesResource]);
+
+  it.each([
+    [
+      'DE',
+      {
+        numeric_code: '276',
+        area_km2: 357021,
+        borders: ['AT', 'BE', 'CH', 'CZ', 'DK', 'FR', 'LU', 'NL', 'PL'],
+      },
+    ],
+    ['HK', { borders: ['CN'] }],
+    ['MO', { borders: ['CN'], capital: null }],
+    ['AC', { numeric_code: null, area_km2: null, borders: null }],
+    ['UM', { area_km2: null, borders: [] }],
+    ['XK', { numeric_code: null }],
+    ['VA', { area_km2: 0.44 }],
+    ['GQ', { capital: 'Ciudad de la Paz' }],
+    ['RU', { region: 'Europe' }],
+    ['JP', { currencies: [{ numeric_code: '392', minor_units: 0 }] }],
+  ] as const)('serves country details for %s', async (code, expected) => {
+    const reply = await read(`ref://countries/${code}`);
+    expect(JSON.parse(reply.result?.contents[0]?.text ?? '')).toMatchObject(expected);
+  });
+
+  it('keeps the resource alpha-2 only', async () => {
+    expect((await read('ref://countries/276')).error?.data?.reason).toBe('country_not_found');
+  });
 
   it('reads a plain alpha-2 code', async () => {
     const reply = await read('ref://countries/US');

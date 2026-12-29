@@ -5,7 +5,9 @@
 
 export interface Currency {
   code: string;
+  minor_units: number;
   name: string;
+  numeric_code: string;
   symbol: string | null;
 }
 
@@ -18,7 +20,7 @@ export interface CountryRecord {
   alpha2: string;
   alpha3: string;
   area_km2: number | null;
-  borders: string[];
+  borders: string[] | null;
   calling_codes: string[];
   capital: string | null;
   currencies: Currency[];
@@ -26,7 +28,7 @@ export interface CountryRecord {
   languages: Language[];
   name: string;
   native_name: string;
-  population: number | null;
+  numeric_code: string | null;
   region: string;
   subregion: string | null;
   timezones: string[];
@@ -51,5 +53,4 @@ export interface GeoLookupCandidate {
 export type GeoLookupResult =
   | { kind: 'match'; record: CountryRecord; fuzzy: boolean }
   | { kind: 'ambiguous'; candidates: GeoLookupCandidate[] }
-  | { kind: 'numeric_unsupported' }
   | { kind: 'not_found' };

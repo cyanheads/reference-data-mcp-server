@@ -6,77 +6,33 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
+import { countryOutput, formatCountry } from '@/services/geo/country-schema.js';
 import { DATASET_VERSION, getGeoService } from '@/services/geo/geo-service.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
-
-const CurrencySchema = z.object({
-  code: z.string().describe('ISO 4217 currency code (e.g., "USD").'),
-  name: z.string().describe('Full currency name.'),
-  symbol: z.string().nullable().describe('Currency symbol (e.g., "$"), or null if unknown.'),
-});
-
-const LanguageSchema = z.object({
-  code: z.string().describe('ISO 639-1 language code (e.g., "en").'),
-  name: z.string().describe('English name of the language.'),
-});
 
 const MAX_HINT_CANDIDATES = 10;
 
 export const refGeoLookup = tool('ref_geo_lookup', {
   title: 'Country Lookup',
   description:
-    'Look up a country by name, common English alias (e.g., "UK", "USA", "UAE", "Turkey", "Holland"), ISO alpha-2 code (2 letters), or ISO alpha-3 code (3 letters). Returns the full record: capital, region, subregion, official languages, currencies, calling codes, TLD, flag emoji, and IANA timezone IDs. Name matching folds diacritics ("Turkiye", "Viet Nam", "Cote d\'Ivoire"), ignores a leading "The ", and falls back to fuzzy matching only when a single country matches (ambiguous fuzzy queries like "Korea" or "Congo" fail with candidate codes).',
+    'Look up a country by ISO code, name, or exact alias (including UN M49 names). Returns geography, capital, languages, currencies with minor units, calling codes, TLD, flag and timezone IDs. Names ignore accents, punctuation variants and leading "The". Partial names must identify one country. Ambiguous queries such as "Congo" return candidate codes.',
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
     query: z
       .string()
       .describe(
-        'Country name or common alias (e.g., "Germany", "UK"), ISO alpha-2 code (e.g., "DE"), or ISO alpha-3 code (e.g., "DEU").',
+        'Country name or alias (e.g., "Germany", "UK"), ISO alpha-2 ("DE"), alpha-3 ("DEU"), or three-digit numeric code ("276", "031").',
       ),
     by: z
       .enum(['auto', 'name', 'alpha2', 'alpha3'])
       .default('auto')
       .describe(
-        'Lookup strategy: auto tries strict alpha2, strict alpha3, then name/alias/fuzzy in order; alpha2 and alpha3 accept ISO 3166-1 codes only.',
+        'Auto tries ISO alpha-2, alpha-3 or three-digit numeric codes before names. The alpha2 and alpha3 modes require the respective letter codes.',
       ),
   }),
 
-  output: z.object({
-    alpha2: z.string().describe('ISO 3166-1 alpha-2 code (2 letters).'),
-    alpha3: z.string().describe('ISO 3166-1 alpha-3 code (3 letters).'),
-    name: z.string().describe('Official English country name.'),
-    native_name: z.string().describe('Country name in the primary native language.'),
-    capital: z
-      .string()
-      .nullable()
-      .describe('Capital city name, or null if not applicable (e.g., Antarctica).'),
-    region: z
-      .string()
-      .describe('Continent-level region (Africa, Americas, Asia, Europe, Oceania, Antarctic).'),
-    subregion: z
-      .string()
-      .nullable()
-      .describe('Subregion within the continent (e.g., "Western Europe"), or null if unavailable.'),
-    languages: z
-      .array(LanguageSchema.describe('Language spoken in the country.'))
-      .describe('Official or widely spoken languages in the country.'),
-    currencies: z
-      .array(CurrencySchema.describe('Currency used in the country.'))
-      .describe('Currencies used in the country.'),
-    calling_codes: z
-      .array(z.string())
-      .describe('International dialing codes with leading + (e.g., "+1", "+44").'),
-    tld: z
-      .string()
-      .nullable()
-      .describe('Country-code top-level domain (e.g., ".de"), or null if not applicable.'),
-    flag: z.string().describe('Flag emoji (e.g., 🇩🇪).'),
-    timezones: z
-      .array(z.string())
-      .describe('IANA timezone IDs observed in this country (e.g., "America/New_York").'),
-    dataset_version: z.string().describe('Bundled country dataset version (countries-list).'),
-  }),
+  output: countryOutput,
 
   // Agent-facing context: signals when the country was resolved by fuzzy name matching
   // rather than an exact hit, so the caller knows whether to normalize the canonical name.
@@ -115,15 +71,9 @@ export const refGeoLookup = tool('ref_geo_lookup', {
 
   handler(input, ctx) {
     if (!input.query.trim()) {
-      throw ctx.fail('no_match', 'Empty query. Provide a country name, alpha-2, or alpha-3 code.');
+      throw ctx.fail('no_match', 'Empty query. Provide a country name or ISO country code.');
     }
     const match = getGeoService().lookup(input.query, input.by, ctx);
-    if (match.kind === 'numeric_unsupported') {
-      throw ctx.fail(
-        'no_match',
-        'Numeric country code lookup is not supported. Use alpha2 or alpha3 codes, or try the country name.',
-      );
-    }
     if (match.kind === 'not_found') {
       throw ctx.fail(
         'no_match',
@@ -159,38 +109,11 @@ export const refGeoLookup = tool('ref_geo_lookup', {
       );
     }
 
-    return {
-      alpha2: result.alpha2,
-      alpha3: result.alpha3,
-      name: result.name,
-      native_name: result.native_name,
-      capital: result.capital,
-      region: result.region,
-      subregion: result.subregion,
-      languages: result.languages,
-      currencies: result.currencies,
-      calling_codes: result.calling_codes,
-      tld: result.tld,
-      flag: result.flag,
-      timezones: result.timezones,
-      dataset_version: DATASET_VERSION,
-    };
+    return { ...result, dataset_version: DATASET_VERSION };
   },
 
   format: (result) => {
-    const lines: string[] = [
-      `# ${result.flag} ${result.name} (${result.alpha2} / ${result.alpha3})`,
-      `**Native name:** ${result.native_name}`,
-      `**Capital:** ${result.capital ?? 'N/A'}`,
-      `**Region:** ${result.region}${result.subregion ? ` › ${result.subregion}` : ''}`,
-      '',
-      `**Languages:** ${result.languages.map((l) => `${l.name} (${l.code})`).join(', ') || 'N/A'}`,
-      `**Currencies:** ${result.currencies.map((c) => `${c.name} (${c.code}${c.symbol ? ` ${c.symbol}` : ''})`).join(', ') || 'N/A'}`,
-      `**Calling codes:** ${result.calling_codes.join(', ') || 'N/A'}`,
-      `**TLD:** ${result.tld ?? 'N/A'}`,
-      `**Timezones:** ${result.timezones.length > 0 ? result.timezones.join(', ') : 'N/A'}`,
-      `**Dataset:** ${result.dataset_version}`,
-    ];
+    const lines = [...formatCountry(result), `**Dataset:** ${result.dataset_version}`];
     return [{ type: 'text', text: lines.join('\n') }];
   },
 });

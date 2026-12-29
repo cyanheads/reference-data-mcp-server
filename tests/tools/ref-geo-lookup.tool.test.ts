@@ -5,7 +5,10 @@
 
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { countries } from 'countries-list';
+import { currencies } from 'countries-list/currencies';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { COUNTRY_DATA } from '@/data/countries.js';
 import { refGeoLookup } from '@/mcp-server/tools/definitions/ref-geo-lookup.tool.js';
 import { getGeoService, initGeoService } from '@/services/geo/geo-service.js';
 import { initTimezoneService } from '@/services/timezone/timezone-service.js';
@@ -17,6 +20,141 @@ beforeAll(() => {
 });
 
 describe('refGeoLookup', () => {
+  it('checks every alias, ISO assignment, area, border and used currency against the bundled catalogs', () => {
+    const service = getGeoService();
+    const ctx = createMockContext();
+    const catalog = new Map(Object.entries(countries));
+    const currencyCatalog = new Map(Object.entries(currencies));
+    const numbers = new Set<string>();
+    for (const [code, source] of Object.entries(COUNTRY_DATA)) {
+      const record = service.lookupByAlpha2(code);
+      if (!record) throw new Error(code);
+      for (const query of [
+        record.name,
+        record.native_name,
+        ...(catalog.get(code)?.alias ?? []),
+        source.m49Name,
+      ]) {
+        if (!query || query === 'Congo') continue;
+        const hit = service.lookup(query, 'name', ctx);
+        expect(hit.kind === 'match' && !hit.fuzzy && hit.record.alpha2, query).toBe(code);
+      }
+      if (record.numeric_code === null) expect(['AC', 'TA', 'XK']).toContain(code);
+      else {
+        const hit = service.lookup(record.numeric_code, 'auto', ctx);
+        expect(hit.kind === 'match' && hit.record.alpha2).toBe(code);
+        numbers.add(record.numeric_code);
+      }
+      if (['AC', 'TA', 'UM'].includes(code)) expect(record.area_km2).toBeNull();
+      else expect(record.area_km2).toBeGreaterThan(0);
+      if (record.borders === null) expect(['AC', 'TA']).toContain(code);
+      else {
+        expect(record.borders).toEqual([...new Set(record.borders)].sort());
+        for (const other of record.borders)
+          expect(service.lookupByAlpha2(other)?.borders).toContain(code);
+      }
+      for (const item of record.currencies)
+        expect(currencyCatalog.get(item.code)).toMatchObject({
+          numeric: item.numeric_code,
+          decimals: item.minor_units,
+        });
+    }
+    expect(numbers.size).toBe(249);
+  });
+
+  it.each([
+    ['AC', 'N/A'],
+    ['UM', 'None listed'],
+    ['DE', 'AT, BE, CH, CZ, DK, FR, LU, NL, PL'],
+  ])('renders border availability for %s', async (query, display) => {
+    const result = await runToolContract(refGeoLookup, { query });
+    expect(expectText(result.content)).toContain(`**Borders:** ${display}`);
+    expect(expectText(result.content)).toContain('GeoNames');
+    expect(expectText(result.content)).toContain('UN M49');
+    expect(expectText(result.content)).toContain('IANA tzdata');
+  });
+
+  it('keeps place-name matching linear in the length of the query', () => {
+    const service = getGeoService();
+    function cost(size: number) {
+      const query = `St.${'— '.repeat(size / 4)}I${'\u0301\u0327'.repeat(size / 4)}!`;
+      let least = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const start = process.threadCpuUsage();
+        const hit = service.lookupByName(query);
+        const used = process.threadCpuUsage(start);
+        expect(hit).toBeUndefined();
+        least = Math.min(least, used.user + used.system);
+      }
+      return least;
+    }
+    const base = cost(5000);
+    for (const size of [20000, 80000, 320000])
+      expect(cost(size) / base).toBeLessThan((4 * size) / 5000);
+  }, 0);
+  it.each([
+    ['Côte d’Ivoire', 'CI'],
+    ['Côte d\u00b4Ivoire', 'CI'],
+    ['Côte d`Ivoire', 'CI'],
+    ['Côte d\u2032Ivoire', 'CI'],
+    ['O\u02bbzbekiston', 'UZ'],
+    ['Guinea Bissau', 'GW'],
+    ['Timor‑Leste', 'TL'],
+    ['St. Lucia', 'LC'],
+    ['Trinidad & Tobago', 'TT'],
+    ['The U.K.', 'GB'],
+    ['Russian Federation', 'RU'],
+    ['Holy See', 'VA'],
+    ['Republic of Moldova', 'MD'],
+    ['The Democratic People’s Republic of Korea', 'KP'],
+    ['276', 'DE'],
+    ['031', 'AZ'],
+  ])('matches %j exactly', async (query, alpha2) => {
+    const result = await runToolContract(refGeoLookup, { query });
+    expect(result.structuredContent).toMatchObject({ alpha2 });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+    expect(expectText(result.content)).toContain(`(${alpha2} /`);
+  });
+
+  it.each([
+    ['31', 'auto'],
+    ['000', 'auto'],
+    ['276', 'alpha2'],
+    ['276', 'alpha3'],
+    ['276', 'name'],
+    ['...', 'name'],
+    ['\u0301', 'auto'],
+  ] as const)('rejects %j in %s', async (query, by) => {
+    const result = await runToolContract(refGeoLookup, { query, by });
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: { reason: 'no_match', recovery: { hint: expect.stringContaining('ref_geo_search') } },
+      },
+    });
+    expect(expectText(result.content)).toContain('no_match');
+  });
+
+  it.each(['AQ', 'BV', 'HM', 'MO', 'UM'])('returns null for missing capital %s', async (query) => {
+    const result = await runToolContract(refGeoLookup, { query });
+    expect(result.structuredContent).toMatchObject({ capital: null });
+    expect(expectText(result.content)).toContain('**Capital:** N/A');
+  });
+
+  it.each([
+    ['JP', 'JPY', '392', 0],
+    ['KW', 'KWD', '414', 3],
+    ['AL', 'ALL', '008', 2],
+  ] as const)(
+    'renders currency precision for %s',
+    async (query, code, numeric_code, minor_units) => {
+      const result = await runToolContract(refGeoLookup, { query });
+      expect(result.structuredContent).toMatchObject({
+        currencies: [{ code, numeric_code, minor_units }],
+      });
+      expect(expectText(result.content)).toContain(numeric_code);
+      expect(expectText(result.content)).toContain(`minor units: ${minor_units}`);
+    },
+  );
   it('looks up Germany by alpha-2 code', async () => {
     const ctx = createMockContext({ errors: refGeoLookup.errors });
     const input = refGeoLookup.input.parse({ query: 'DE' });
@@ -94,13 +232,16 @@ describe('refGeoLookup', () => {
     const output = {
       alpha2: 'DE',
       alpha3: 'DEU',
+      numeric_code: '276',
+      area_km2: 357021,
+      borders: ['AT', 'BE', 'CH', 'CZ', 'DK', 'FR', 'LU', 'NL', 'PL'],
       name: 'Germany',
       native_name: 'Deutschland',
       capital: 'Berlin',
       region: 'Europe',
       subregion: 'Western Europe',
       languages: [{ code: 'de', name: 'German' }],
-      currencies: [{ code: 'EUR', name: 'Euro', symbol: '€' }],
+      currencies: [{ code: 'EUR', name: 'Euro', symbol: '€', numeric_code: '978', minor_units: 2 }],
       calling_codes: ['+49'],
       tld: '.de',
       flag: '🇩🇪',
@@ -125,6 +266,9 @@ describe('refGeoLookup', () => {
     const output = {
       alpha2: 'AQ',
       alpha3: 'ATA',
+      numeric_code: '010',
+      area_km2: 14000000,
+      borders: [],
       name: 'Antarctica',
       native_name: 'Antarctica',
       capital: null,

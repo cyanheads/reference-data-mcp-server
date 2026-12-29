@@ -1,0 +1,152 @@
+#!/usr/bin/env bun
+/**
+ * @fileoverview Join GeoNames countryInfo and the English UN M49 table to countries-list.
+ * @module scripts/generate-countries
+ */
+
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { countries } from 'countries-list';
+import { writeDataModule } from './data-generation.js';
+
+const root = join(import.meta.dirname, '..');
+
+async function snapshot(path: string, url: string) {
+  const file = join(root, '.cache', path);
+  if (!existsSync(file)) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    if (!response.ok) throw new Error(`Cannot download ${url}: HTTP ${response.status}`);
+    const body = await response.text();
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, body);
+  }
+  return {
+    text: readFileSync(file, 'utf8'),
+    date: statSync(file).mtime.toISOString().slice(0, 10),
+  };
+}
+
+const [geo, un] = await Promise.all([
+  snapshot('geonames/countryInfo.txt', 'https://download.geonames.org/export/dump/countryInfo.txt'),
+  snapshot('un/m49.html', 'https://unstats.un.org/unsd/methodology/m49/overview/'),
+]);
+
+const retired = new Set(['AN', 'CS']);
+const facts = new Map<
+  string,
+  { numeric_code: string | null; area_km2: number | null; borders: Set<string> }
+>();
+const numbers = new Set<string>();
+for (const line of geo.text.split(/\r?\n/)) {
+  if (!line || line.startsWith('#')) continue;
+  const cells = line.split('\t');
+  const code = cells[0];
+  assert(code && /^[A-Z]{2}$/.test(code), 'Missing country code in GeoNames row');
+  if (retired.has(code)) continue;
+  assert.equal(cells.length, 19, code);
+  assert(Object.hasOwn(countries, code) && !facts.has(code), code);
+  const numeric = cells[2];
+  const neighbors = cells[17];
+  assert(numeric && neighbors !== undefined, `Incomplete GeoNames row for ${code}`);
+  assert(code === 'XK' ? numeric === '0' : /^[0-9]{3}$/.test(numeric) && numeric !== '000', code);
+  assert(!numbers.has(numeric), numeric);
+  numbers.add(numeric);
+  const area = Number(cells[6]);
+  assert(code === 'UM' ? cells[6] === '0' : Number.isFinite(area) && area > 0, code);
+  const borders = new Set(neighbors.split(',').filter((n) => n && !retired.has(n)));
+  facts.set(code, {
+    numeric_code: numeric === '0' ? null : numeric,
+    area_km2: area || null,
+    borders,
+  });
+}
+
+// GeoNames omits the mainland crossings in both directions.
+for (const code of ['HK', 'MO']) {
+  const territory = facts.get(code);
+  const mainland = facts.get('CN');
+  assert(territory && mainland, code);
+  territory.borders.add('CN');
+  mainland.borders.add(code);
+}
+for (const [code, { borders }] of facts) {
+  for (const other of borders)
+    assert(
+      code !== other && facts.get(other)?.borders.has(code),
+      `Invalid border ${code}-${other}`,
+    );
+}
+
+const regions = new Map<string, { region: string; subregion: string; m49Name: string | null }>();
+const table = un.text.split('"downloadTableEN"')[1]?.split('</table>')[0];
+assert(table, 'Missing English M49 table');
+for (const row of table.split('<tr>').slice(2)) {
+  const cells = [...row.matchAll(/<td>([^<]*)<\/td>/g)].map(([cell]) =>
+    cell
+      .slice(4, -5)
+      .trim()
+      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))),
+  );
+  const code = cells[10];
+  assert(code && /^[A-Z]{2}$/.test(code), 'Missing country code in M49 row');
+  assert(cells[1] === 'World' && cells[8] && !cells[8].includes('&') && !regions.has(code), code);
+  assert.equal(cells[9], facts.get(code)?.numeric_code, code);
+  // Use the most specific M49 grouping and retain the public spelling.
+  const region = code === 'AQ' ? 'Antarctic' : cells[3];
+  const group = code === 'AQ' ? 'Antarctic' : cells[7] || cells[5];
+  assert(region && group, code);
+  const subregion = group === 'South-eastern Asia' ? 'South-Eastern Asia' : group;
+  regions.set(code, { region, subregion, m49Name: cells[8] });
+}
+
+// These entries lack a separate M49 row.
+for (const [code, region, subregion] of [
+  ['AC', 'Africa', 'Western Africa'],
+  ['TA', 'Africa', 'Western Africa'],
+  ['TW', 'Asia', 'Eastern Asia'],
+  ['XK', 'Europe', 'Southern Europe'],
+] as const) {
+  assert(!regions.has(code), code);
+  regions.set(code, { region, subregion, m49Name: null });
+}
+
+const entries = Object.keys(countries)
+  .sort()
+  .map((code) => {
+    const classification = regions.get(code);
+    assert(classification, code);
+    const row = facts.get(code);
+    assert(row || code === 'AC' || code === 'TA', code);
+    return [
+      code,
+      {
+        ...classification,
+        numeric_code: row?.numeric_code ?? null,
+        area_km2: row?.area_km2 ?? null,
+        borders: row ? [...row.borders].sort() : null,
+      },
+    ];
+  });
+const source = `/**
+ * @fileoverview Country classifications and geography. Generated by bun run generate:countries.
+ * @module data/countries
+ */
+
+import type { TCountryCode } from 'countries-list';
+
+/** UTC retrieval dates of the cached source files. */
+export const COUNTRY_SNAPSHOTS = 'GeoNames ${geo.date}, UN M49 ${un.date}';
+
+/** GeoNames geography (CC BY 4.0) and UN M49 English names and classifications. */
+export const COUNTRY_DATA: Record<TCountryCode, {
+  region: string;
+  subregion: string;
+  m49Name: string | null;
+  numeric_code: string | null;
+  area_km2: number | null;
+  borders: string[] | null;
+}> = ${JSON.stringify(Object.fromEntries(entries), null, 2)};
+`;
+writeDataModule('countries.ts', source);
+console.log(`Wrote ${entries.length} countries including ${facts.size} GeoNames records.`);
