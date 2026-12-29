@@ -10,13 +10,9 @@ import type * as Framework from '@cyanheads/mcp-ts-core';
 import { createApp, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { logger } from '@cyanheads/mcp-ts-core/utils';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GeoService } from '@/services/geo/geo-service.js';
-import {
-  createRequestSender,
-  type RequestSender,
-  readResource,
-} from './resources/read-resource.js';
+import { createRequestSender, readResource } from './resources/read-resource.js';
 
 vi.mock('@cyanheads/mcp-ts-core', async (importOriginal) => ({
   ...(await importOriginal<typeof Framework>()),
@@ -26,6 +22,16 @@ vi.mock('@cyanheads/mcp-ts-core', async (importOriginal) => ({
 const toolsListReply = z.object({
   result: z.object({ tools: z.array(z.object({ name: z.string() })) }),
 });
+
+// Construct the real server once, before any test installs request-specific spies.
+await import('@/index.js');
+expect(createApp).toHaveBeenCalledTimes(1);
+const options = vi.mocked(createApp).mock.calls[0]?.[0];
+if (!options) throw new Error('src/index.ts called createApp() without options.');
+// A Worker reads skills from a record, not a folder, and has no shutdown to tear down.
+const { skills, teardown, ...served } = options;
+const send = createRequestSender(served);
+const listed = await send('tools/list');
 
 const toolFailureReply = z.object({
   result: z.object({
@@ -89,6 +95,7 @@ describe('tool failure severity', () => {
     ['ref_geo_search', {}, 'no_filters'],
     ['ref_element_search', {}, 'no_filters'],
     ['ref_unicode_lookup', { query: 'U+110000' }, 'invalid_code_point'],
+    ['ref_unicode_lookup', { query: 'ZZZZZUNLISTED', by: 'name' }, 'no_match'],
   ])('%s with %j logs %s at notice', async (name, args, reason) => {
     using notice = vi.spyOn(logger, 'notice');
     using error = vi.spyOn(logger, 'error');
@@ -104,19 +111,18 @@ describe('tool failure severity', () => {
   });
 });
 
-let send: RequestSender;
-
-beforeAll(async () => {
-  await import('@/index.js');
-  expect(createApp).toHaveBeenCalledTimes(1);
-  const options = vi.mocked(createApp).mock.calls[0]?.[0];
-  if (!options) throw new Error('src/index.ts called createApp() without options.');
-  // A Worker reads skills from a record, not a folder, and has no shutdown to tear down.
-  const { skills, teardown, ...served } = options;
-  send = createRequestSender(served);
-});
-
 describe('the createApp() options in src/index.ts, served', () => {
+  it('rejects a malformed numeric bound instead of dropping it', async () => {
+    const reply = await send('tools/call', {
+      name: 'ref_element_search',
+      arguments: { period: 2, density_range: { min: 'heavy' } },
+    });
+    const { result } = toolFailureReply.parse(reply);
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent.error.data.reason).toBe('invalid_arguments');
+    expect(result.content.map(({ text }) => text).join('\n')).toContain('density_range');
+  });
+
   it('advertises and routes both timezone catch template depths', async () => {
     expect(await send('resources/templates/list')).toMatchObject({
       result: {
@@ -135,7 +141,7 @@ describe('the createApp() options in src/index.ts, served', () => {
   });
 
   it('list the eleven tools in registration order, ref_unicode_lookup last', async () => {
-    const reply = toolsListReply.parse(await send('tools/list'));
+    const reply = toolsListReply.parse(listed);
     expect(reply.result.tools.map((tool) => tool.name)).toEqual([
       'ref_geo_lookup',
       'ref_geo_search',

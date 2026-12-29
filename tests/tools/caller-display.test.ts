@@ -51,6 +51,68 @@ beforeAll(() => {
   initUnitsService();
 });
 
+describe('padding in reference queries', () => {
+  it('keeps strict numbers, symbol case and explicit zone names separate', async () => {
+    const element = await runToolContract(refElementLookup, { query: ' 26 ' });
+    expect(element.structuredContent).toMatchObject({ error: { data: { reason: 'no_match' } } });
+    const unit = await runToolContract(refUnitConvert, { value: 1, from: ' KM ', to: 'm' });
+    expect(unit.structuredContent).toMatchObject({ error: { data: { reason: 'unknown_unit' } } });
+    const named = await runToolContract(refTimezoneLookup, { query: 'NZ', by: 'iana' });
+    expect(named.structuredContent).toMatchObject({ timezones: [{ iana_id: 'NZ' }] });
+  });
+
+  it('trims units for matching only and displays control characters as escapes', async () => {
+    const result = await runToolContract(refUnitConvert, {
+      value: 2,
+      from: '\tkm ',
+      to: ' meters\n',
+    });
+    expect(result.structuredContent).toMatchObject({
+      from_unit: '\tkm ',
+      to_unit: ' meters\n',
+      result: 2000,
+      notice: expect.stringContaining('meters'),
+    });
+    expect(rendered(result)).toContain('\\u{0009}km');
+    expect(rendered(result)).toContain('meters\\u{000A}');
+  });
+
+  it.each([
+    ['incompatible_units', 1, 'm', 'kg'],
+    ['below_absolute_zero', -1, 'K', 'F'],
+    ['result_out_of_range', 1e308, 'km', 'mm'],
+  ] as const)('escapes resolved unit spellings in %s errors', async (reason, value, from, to) => {
+    const result = await runToolContract(refUnitConvert, { value, from: `\t${from}`, to });
+    expect(result.structuredContent).toMatchObject({ error: { data: { reason } } });
+    expect(rendered(result)).toContain(`\\u{0009}${from}`);
+  });
+
+  it.each(['auto', 'country'] as const)(
+    'matches the country before a zone alias in %s mode',
+    async (by) => {
+      const result = await runToolContract(refTimezoneLookup, { query: ' nz ', by });
+      for (const iana_id of ['Pacific/Auckland', 'Pacific/Chatham']) {
+        expect(result.structuredContent).toMatchObject({
+          timezones: expect.arrayContaining([expect.objectContaining({ iana_id })]),
+        });
+        expect(rendered(result)).toContain(iana_id);
+      }
+    },
+  );
+
+  it('trims before checking extension dots', async () => {
+    const result = await runToolContract(refMimeType, { query: ' .JpG\t' });
+    expect(result.structuredContent).toMatchObject({ type: 'image/jpeg' });
+    expect(rendered(result)).toContain('image/jpeg');
+  });
+
+  it('trims keywords as well as numeric codes', async () => {
+    const result = await runToolContract(refHttpStatus, { query: ' Not Found ' });
+    expect(result.structuredContent).toMatchObject({ code: 404 });
+    expect(rendered(result)).toContain('404 Not Found');
+  });
+});
+
 describe('caller text in tool errors', () => {
   const query = 'Fictional\tCafé';
   const display = 'Fictional\\u{0009}Café';
