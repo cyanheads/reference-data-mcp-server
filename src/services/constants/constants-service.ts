@@ -4,32 +4,39 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
-import type { PhysicalConstant } from '../../data/physical-constants.js';
-import { constants, DATASET_VERSION } from '../../data/physical-constants.js';
+import { constants, type PhysicalConstant } from '../../data/physical-constants.js';
+import { safeNormalize } from '../unicode/safe-normalize.js';
 
-export type { PhysicalConstant };
-export { DATASET_VERSION };
+type MatchStrategy = 'exact_symbol' | 'exact_name' | 'fuzzy';
 
-export type MatchStrategy = 'exact_symbol' | 'exact_name' | 'fuzzy';
-
-export interface ConstantResult {
-  codata_id: string | null;
-  description: string;
-  exact: boolean;
+type ConstantResult = Omit<PhysicalConstant, 'aliases'> & {
   match_strategy: MatchStrategy;
-  name: string;
-  related: Array<{ name: string; symbol: string }>;
-  symbol: string;
-  uncertainty: number | null;
-  uncertainty_relative: string | null;
-  unit: string;
-  value: number;
+  related: Pick<PhysicalConstant, 'name' | 'symbol'>[];
+};
+
+/** Keep case until the symbol lookup has distinguished G from the alias g. */
+function normalize(text: string): string {
+  return safeNormalize(text, 'NFKC')
+    .replaceAll('_', '')
+    .replace(/[’‘]/gu, "'")
+    .replace(/[\p{Dash}\s]+/gu, ' ')
+    .trim();
 }
+
+function hasUnderscore(text: string): boolean {
+  return safeNormalize(text, 'NFKC').includes('_');
+}
+
+/** Symbols that name another constant once their case is folded: m_P would read as the proton mass. */
+const CASED_SYMBOLS = new Map([
+  ['gravitational constant', 'G_N'],
+  ['Planck mass', 'm_P'],
+  ['molar mass constant', 'M_u'],
+]);
 
 /**
  * Tokens dropped before relatedness scoring: common English stopwords plus
- * "constant" — a domain-generic term in ~14 of 32 names, so scoring on it would
- * relate every "X constant" to every other with no physical meaning. Only true
+ * "constant" — scoring on it would relate every "X constant" to every other. Only true
  * noise words belong here; domain terms (vacuum, molar, planck, …) stay scorable.
  */
 const RELATED_STOPWORDS = new Set([
@@ -58,126 +65,114 @@ function nameTokens(name: string): Set<string> {
   return tokens;
 }
 
+/** Exact names, symbols and word starts are indexed once for the bundled table. */
 export class ConstantsService {
-  private readonly all: PhysicalConstant[];
-  // Map from alias/name → constant index
-  private readonly aliasIndex: Map<string, number>;
-
-  // Case-sensitive index for symbols — uppercase G vs lowercase g must resolve differently
-  private readonly caseSensitiveIndex: Map<string, number>;
-
-  constructor() {
-    this.all = constants;
-    this.aliasIndex = new Map();
-    this.caseSensitiveIndex = new Map();
-
-    for (const [i, c] of constants.entries()) {
-      this.aliasIndex.set(c.name.toLowerCase(), i);
-      this.aliasIndex.set(c.symbol.toLowerCase(), i);
-      for (const alias of c.aliases) {
-        this.aliasIndex.set(alias.toLowerCase(), i);
-      }
-      if (c.codata_id) {
-        const codataLower = c.codata_id.toLowerCase();
-        this.aliasIndex.set(codataLower, i);
-        this.aliasIndex.set(codataLower.replaceAll('-', ' '), i);
-      }
-      // Case-sensitive entry for the canonical symbol ONLY — this backs the exact_symbol
-      // branch, whose sole job is disambiguating symbols that differ only by case (e.g. "G"
-      // gravitational constant vs "g" standard gravity, whose "g" alias resolves through the
-      // case-insensitive index below). Aliases are deliberately excluded: a mixed-case name
-      // alias (e.g. "Rydberg constant") resolving here would be mislabeled exact_symbol, when
-      // it is an exact_name hit. It resolves case-insensitively below instead. See #38.
-      this.caseSensitiveIndex.set(c.symbol, i);
+  private readonly symbols = new Map<string, PhysicalConstant>();
+  private readonly names = new Map<string, PhysicalConstant>();
+  /** Keys from spellings that carry a subscript or a non-ASCII sign, for queries with an underscore. */
+  private readonly subscripts = new Map<string, PhysicalConstant>();
+  private readonly entries = constants.map((record) => {
+    const keys = [record.name, ...record.aliases, record.codata_id];
+    if (record.symbol !== null) {
+      this.symbols.set(record.symbol, record);
+      // G is case-sensitive even after compatibility normalization. Folded g belongs to gravity.
+      if (record.symbol !== 'G') keys.push(record.symbol);
     }
+    const cased = CASED_SYMBOLS.get(record.name);
+    if (cased) this.symbols.set(cased, record);
+    const names = new Set<string>();
+    for (const spelling of keys) {
+      const key = normalize(spelling).toLowerCase();
+      if (/[_\P{ASCII}]/u.test(spelling)) this.subscripts.set(key, record);
+      // Without its underscore, m_u reads as the Greek letter mu.
+      if (key !== 'mu') names.add(key);
+    }
+    for (const key of names) {
+      const previous = this.names.get(key);
+      if (!key || (previous && previous !== record))
+        throw new Error(`Ambiguous constant key: ${key}`);
+      this.names.set(key, record);
+    }
+    return { record, names: [...names], tokens: nameTokens(record.name) };
+  });
+
+  /** An underscore marks a subscript or a word break, so `a_mu` never matches the word `amu`. */
+  private exact(text: string): PhysicalConstant | undefined {
+    const symbol = this.symbols.get(text.trim());
+    if (symbol) return symbol;
+    if (hasUnderscore(text)) {
+      return (
+        this.subscripts.get(normalize(text).toLowerCase()) ??
+        this.names.get(normalize(safeNormalize(text, 'NFKC').replaceAll('_', ' ')).toLowerCase())
+      );
+    }
+    const key = normalize(text);
+    return this.symbols.get(key) ?? this.names.get(key.toLowerCase());
   }
 
-  lookup(query: string, ctx: Context): ConstantResult | undefined {
-    ctx.log.debug('Constant lookup', { query });
+  /** Page only the alternatives. The primary and total stay fixed across offsets. */
+  lookup(query: string, ctx: Context, limit: number, offset: number): ConstantResult | undefined {
+    const raw = query.trim();
+    const symbol = this.symbols.get(raw);
+    const key = normalize(raw);
+    if (!key) return;
+    let primary = symbol ?? this.exact(raw);
+    let strategy: MatchStrategy = symbol ? 'exact_symbol' : 'exact_name';
 
-    // Case-sensitive symbol match first (handles G vs g, F vs f, etc.)
-    const caseExactIdx = this.caseSensitiveIndex.get(query);
-    if (caseExactIdx != null) {
-      return this.buildResult(caseExactIdx, this.findRelated(caseExactIdx), 'exact_symbol');
-    }
-
-    const queryLower = query.toLowerCase();
-
-    // Exact case-insensitive match
-    const exactIdx = this.aliasIndex.get(queryLower);
-    if (exactIdx != null) {
-      return this.buildResult(exactIdx, this.findRelated(exactIdx), 'exact_name');
-    }
-
-    // Partial/fuzzy match — find all candidates by scanning names and aliases
-    const candidates: Array<{ idx: number; score: number }> = [];
-    for (const [idx, c] of this.all.entries()) {
-      const allNames = [c.name, c.symbol, ...c.aliases].map((n) => n.toLowerCase());
-      // Score: starts-with > contains
-      if (allNames.some((n) => n.startsWith(queryLower))) {
-        candidates.push({ idx, score: 2 });
-      } else if (allNames.some((n) => n.includes(queryLower))) {
-        candidates.push({ idx, score: 1 });
+    // A full quantity such as "Boltzmann constant in eV/K" outranks a compound.
+    if (!primary) {
+      let split = raw.length;
+      while (split > 0 && !/\s/u.test(raw.charAt(split - 1))) split--;
+      const left = split > 0 && this.exact(raw.slice(0, split));
+      const right = left && this.exact(raw.slice(split));
+      if (left && right) {
+        if (left !== right) return;
+        primary = left;
       }
     }
 
-    // Sort by score descending; the top-scoring candidate is the primary match.
-    candidates.sort((a, b) => b.score - a.score);
-    const primary = candidates[0];
-    if (!primary) return;
-    const relatedIdxs = candidates.slice(1, 4).map((c) => c.idx);
-    return this.buildResult(primary.idx, relatedIdxs, 'fuzzy');
-  }
-
-  /**
-   * Find up to 3 related constants for a primary index by whole-token overlap on the
-   * constant name. Scoring is set intersection over name tokens (split on
-   * non-alphanumerics, lowercased, length ≥ 3, common stopwords dropped); symbols and
-   * aliases are deliberately excluded, since their short 1–2 char forms produced
-   * substring false positives. An empty result is valid and preferred over noise.
-   */
-  private findRelated(primaryIdx: number): number[] {
-    const primary = this.all[primaryIdx];
-    if (!primary) return [];
-    const primaryTokens = nameTokens(primary.name);
-    if (primaryTokens.size === 0) return [];
-
-    const related: Array<{ idx: number; score: number }> = [];
-    for (const [i, c] of this.all.entries()) {
-      if (i === primaryIdx) continue;
-      let score = 0;
-      for (const token of nameTokens(c.name)) {
-        if (primaryTokens.has(token)) score++;
+    let alternatives: PhysicalConstant[];
+    if (primary) {
+      const tokens = nameTokens(primary.name);
+      const related: Array<{ record: PhysicalConstant; score: number }> = [];
+      for (const { record, tokens: other } of this.entries) {
+        if (record === primary) continue;
+        let score = 0;
+        for (const token of tokens) if (other.has(token)) score++;
+        if (score > 0) related.push({ record, score });
       }
-      if (score > 0) related.push({ idx: i, score });
+      alternatives = related.sort((a, b) => b.score - a.score).map(({ record }) => record);
+    } else {
+      // An unindexed symbol such as g_e must not match the letters "ge" at the start of a word.
+      if (hasUnderscore(raw)) return;
+      strategy = 'fuzzy';
+      const needle = key.toLowerCase();
+      const words = [` ${needle}`, `(${needle}`];
+      const candidates = this.entries
+        .flatMap(({ record, names }) => {
+          // A leading match ranks first, then a word in the display name, then a word in an alias.
+          let rank = 0;
+          for (const [i, name] of names.entries()) {
+            if (name.startsWith(needle)) rank = 3;
+            else if (words.some((word) => name.includes(word))) rank = Math.max(rank, i ? 1 : 2);
+          }
+          return rank ? [{ record, curated: record.symbol !== null, rank }] : [];
+        })
+        .sort((a, b) => Number(b.curated) - Number(a.curated) || b.rank - a.rank);
+      primary = candidates[0]?.record;
+      if (!primary) return;
+      alternatives = candidates.slice(1).map(({ record }) => record);
     }
-    related.sort((a, b) => b.score - a.score);
-    return related.slice(0, 3).map((r) => r.idx);
-  }
-
-  private buildResult(
-    idx: number,
-    relatedIdxs: number[],
-    matchStrategy: MatchStrategy,
-  ): ConstantResult {
-    const c = this.all[idx];
-    if (!c) throw new Error(`Constant index ${idx} is out of range.`);
-    return {
-      name: c.name,
-      symbol: c.symbol,
-      value: c.value,
-      unit: c.unit,
-      uncertainty: c.uncertainty,
-      uncertainty_relative: c.uncertainty_relative,
-      description: c.description,
-      codata_id: c.codata_id,
-      exact: c.exact,
-      match_strategy: matchStrategy,
-      related: relatedIdxs
-        .map((i) => this.all[i])
-        .filter((c): c is PhysicalConstant => c != null)
-        .map((c) => ({ name: c.name, symbol: c.symbol })),
-    };
+    const related = alternatives
+      .slice(offset, offset + limit)
+      .map(({ name, symbol }) => ({ name, symbol }));
+    const nextOffset = offset + related.length;
+    ctx.enrich({
+      total_matches: alternatives.length,
+      ...(nextOffset < alternatives.length && { nextOffset }),
+    });
+    const { aliases: _, ...record } = primary;
+    return { ...record, match_strategy: strategy, related };
   }
 }
 

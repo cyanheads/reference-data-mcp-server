@@ -5,16 +5,277 @@
 
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { quantities } from '@/data/codata-2022.js';
 import { constants } from '@/data/physical-constants.js';
 import { refConstantLookup } from '@/mcp-server/tools/definitions/ref-constant-lookup.tool.js';
-import { initConstantsService } from '@/services/constants/constants-service.js';
-import { expectText } from '../test-helpers.js';
+import {
+  getConstantsService,
+  initConstantsService,
+} from '@/services/constants/constants-service.js';
+import { expectAllText, expectText } from '../test-helpers.js';
 
 beforeAll(() => {
   initConstantsService();
 });
 
 describe('refConstantLookup', () => {
+  it.each([
+    ['mu', 'vacuum magnetic permeability', 'fuzzy'],
+    ['MU', 'vacuum magnetic permeability', 'fuzzy'],
+    ['m_u', 'atomic mass constant', 'exact_symbol'],
+    ['M_u', 'molar mass constant', 'exact_symbol'],
+    ['m_p', 'proton mass', 'exact_symbol'],
+    ['m_P', 'Planck mass', 'exact_symbol'],
+    ['Planck mass m_P', 'Planck mass', 'exact_name'],
+    ['g_n', 'standard acceleration of gravity', 'exact_symbol'],
+    ['G_N', 'gravitational constant', 'exact_symbol'],
+    ['h_bar', 'reduced Planck constant', 'exact_name'],
+    ['R_∞', 'Rydberg constant', 'exact_name'],
+    ['ε_0', 'vacuum electric permittivity', 'exact_name'],
+    ['STP', 'molar volume of ideal gas (STP)', 'fuzzy'],
+    ['273.15 K', 'molar volume of ideal gas (STP)', 'fuzzy'],
+    ['wavelength', 'Compton wavelength', 'fuzzy'],
+    ['Planck constant in eV s', 'Planck constant in eV/Hz', 'exact_name'],
+    ['electron magnetic moment', 'electron mag. mom.', 'exact_name'],
+    ['proton gyromagnetic ratio', 'proton gyromag. ratio', 'exact_name'],
+    [
+      'electron magnetic moment to Bohr magneton ratio',
+      'electron mag. mom. to Bohr magneton ratio',
+      'exact_name',
+    ],
+    ['atomic unit of magnetic flux density', 'atomic unit of mag. flux density', 'exact_name'],
+  ])('resolves %s to %s', async (query, name, match_strategy) => {
+    const result = await runToolContract(refConstantLookup, { query });
+    expect(result.structuredContent).toMatchObject({ name, match_strategy });
+    expect(expectAllText(result.content)).toContain(`# ${name}`);
+  });
+
+  it.each(['a_mu', 'g_e', 'm_h', 'k_e'])(
+    'declines the unindexed symbol %s instead of matching letters across its underscore',
+    async (query) => {
+      const result = await runToolContract(refConstantLookup, { query });
+      expect(result.structuredContent).toMatchObject({ error: { data: { reason: 'no_match' } } });
+      expect(expectAllText(result.content)).toContain('no_match');
+    },
+  );
+
+  it.each([
+    ['h', 'J s', 'exact (defined)'],
+    ['R_K', 'Ω', 'exact (derived: h/e²)'],
+    ['α', 'dimensionless', '1.6 × 10⁻¹⁰'],
+    ['a₀', 'm', '1.6 × 10⁻¹⁰'],
+    ['μ_N', 'J T⁻¹', '3.1 × 10⁻¹⁰'],
+    ['r_e', 'm', '4.7 × 10⁻¹⁰'],
+    ['electron g factor', 'dimensionless', '1.8 × 10⁻¹³'],
+  ])(
+    'keeps published precision and equivalent curated units for %s',
+    async (query, unit, uncertainty_relative) => {
+      const result = await runToolContract(refConstantLookup, { query });
+      expect(result.structuredContent).toMatchObject({ unit, uncertainty_relative });
+      const text = expectAllText(result.content);
+      expect(text).toContain(unit);
+      expect(text).toContain(uncertainty_relative);
+    },
+  );
+
+  it.each([
+    ['dashes', (size: number) => `Planck${'—'.repeat(size)}constant h!`],
+    ['wrong suffix', (size: number) => `electron mass ${'r'.repeat(size)}`],
+    ['internal break', (size: number) => `${'x'.repeat(size / 2)}\n${'x'.repeat(size / 2)}`],
+    ['final break', (size: number) => `${'x'.repeat(size)}\n`],
+    ['underscores', (size: number) => `${'_'.repeat(size)}!`],
+    ['combining marks', (size: number) => `e${'\u0301\u0327'.repeat(size / 2)}`],
+  ] as const)(
+    'normalizes long near misses in linear CPU time (%s)',
+    (_, make) => {
+      const service = getConstantsService();
+      const ctx = createMockContext();
+      function micros(size: number) {
+        const q = make(size);
+        expect(service.lookup(q, ctx, 10, 0)).toBeUndefined();
+        const calls = Math.ceil(80000 / size);
+        let least = Infinity;
+        for (let i = 0; i < 3; i++) {
+          const start = process.threadCpuUsage();
+          for (let j = 0; j < calls; j++) service.lookup(q, ctx, 10, 0);
+          const { user, system } = process.threadCpuUsage(start);
+          least = Math.min(least, (user + system) / calls);
+        }
+        return least;
+      }
+      const base = micros(5000);
+      for (const size of [20000, 80000, 320000])
+        expect(micros(size) / base).toBeLessThan((4 * size) / 5000);
+    },
+    0,
+  );
+
+  it.each(['Planck constant\th', 'Planck constant\nh', 'Planck constant\u2003h'])(
+    'splits the trailing symbol on whitespace in %s',
+    async (query) => {
+      const result = await runToolContract(refConstantLookup, { query });
+      expect(result.structuredContent).toMatchObject({ symbol: 'h', match_strategy: 'exact_name' });
+      expect(expectAllText(result.content)).toContain('exact_name');
+    },
+  );
+
+  it.each([
+    ['Planck constant h', 'h'],
+    ['speed of light in vacuum c', 'c'],
+    ['electron mass m_e', 'm_e'],
+    ['Avogadro constant N_A', 'N_A'],
+    ['Newtonian constant of gravitation G', 'G'],
+    ['standard gravity g', 'g_n'],
+    ['Boltzmann constant k', 'k_B'],
+    ['atomic mass constant u', 'm_u'],
+    ['Planck’s constant  𝒉', 'h'],
+    ['vacuum mag. permeability µ₀', 'μ₀'],
+    ['Stefan–Boltzmann constant', 'σ'],
+    ['Planck constant ', 'h'],
+    ['ħ', 'ℏ'],
+    ['µ₀', 'μ₀'],
+    ['ε0', 'ε₀'],
+    ['μ0', 'μ₀'],
+    ['a0', 'a₀'],
+    ['kB', 'k_B'],
+    ['R_∞', 'R∞'],
+    ['ＮＡ', 'N_A'],
+    ['NA', 'N_A'],
+    ['Ｇ', 'G'],
+    ['𝑮', 'G'],
+    ['ｇ', 'g_n'],
+    ['ℏ ', 'ℏ'],
+    ['c ', 'c'],
+  ])('normalizes %s and preserves canonical provenance', async (query, symbol) => {
+    const result = await runToolContract(refConstantLookup, { query });
+    const strategy = query.trim() === symbol ? 'exact_symbol' : 'exact_name';
+    expect(result.structuredContent).toMatchObject({ symbol, match_strategy: strategy });
+    const text = expectAllText(result.content);
+    expect(text).toContain(strategy);
+    expect(text).toContain(symbol);
+  });
+
+  it.each([
+    'Planck constant G',
+    'electron mass R',
+    'standard gravity G',
+    'standard gravity Ｇ',
+    'gravitational constant g',
+    'ravit',
+    '_',
+    ' — ',
+    ' ',
+  ])('declines %s with recovery on both surfaces', async (query) => {
+    const result = await runToolContract(refConstantLookup, { query });
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: { reason: 'no_match', recovery: { hint: expect.stringContaining('electron mass') } },
+      },
+    });
+    const text = expectAllText(result.content);
+    expect(text).toContain('no_match');
+    expect(text).toContain('electron mass');
+  });
+
+  it.each([
+    ['F', 96485.33212331001],
+    ['R', 8.31446261815324],
+    ['σ', 5.6703744191844294e-8],
+    ['R_K', 25812.807459304506],
+    ['K_J', 483597848416983.6],
+    ['Φ₀', 2.0678338484619295e-15],
+    ['V_m', 0.022413969545014137],
+    ['b', 0.0028977719551851727],
+    ['ℏ', 1.0545718176461565e-34],
+  ] as const)('returns the nearest double for %s', async (query, value) => {
+    const result = await runToolContract(refConstantLookup, { query });
+    expect(result.structuredContent).toMatchObject({ value, exact: true, uncertainty: null });
+    expect(result.structuredContent).toMatchObject({ value_truncated: false });
+    expect(expectAllText(result.content)).toContain(String(value));
+  });
+
+  it.each([
+    ['electron g factor', -2.00231930436092, 'dimensionless', 3.6e-13, false],
+    ['Boltzmann constant in eV/K', 8.617333262e-5, 'eV K⁻¹', null, true],
+    ['Hartree energy', 4.359744722206e-18, 'J', 4.8e-30, false],
+    ['muon mass', 1.883531627e-28, 'kg', 4.2e-36, false],
+    ['unified atomic mass unit', 1.66053906892e-27, 'kg', 5.2e-37, false],
+    ['Loschmidt constant (273.15 K, 100 kPa)', 2.651645804e25, 'm⁻³', null, true],
+    ['Loschmidt constant (273.15 K, 101.325 kPa)', 2.686780111e25, 'm⁻³', null, true],
+    ['molar volume of ideal gas (273.15 K, 100 kPa)', 0.02271095464, 'm³ mol⁻¹', null, true],
+  ] as const)(
+    'retains source metadata for %s',
+    async (query, value, unit, uncertainty, value_truncated) => {
+      const result = await runToolContract(refConstantLookup, { query });
+      expect(result.structuredContent).toMatchObject({
+        name: query,
+        value,
+        unit,
+        uncertainty,
+        value_truncated,
+        exact: uncertainty === null,
+        match_strategy: 'exact_name',
+        symbol: null,
+        description: null,
+      });
+      const text = expectAllText(result.content);
+      for (const field of [
+        query,
+        String(value),
+        unit,
+        'Symbol:** unavailable',
+        'Description:** unavailable',
+      ])
+        expect(text).toContain(field);
+      expect(text).not.toContain('null');
+      if (value_truncated) expect(text).toContain('truncated');
+      if (uncertainty !== null) expect(text).toContain(String(uncertainty));
+    },
+  );
+
+  it('pages mass alternatives without shifting the primary', async () => {
+    const names = new Set<string>();
+    for (let offset = 0; offset <= 120; offset += 10) {
+      const result = await runToolContract(refConstantLookup, { query: 'mass', offset });
+      expect(result.structuredContent).toMatchObject({
+        name: 'electron mass',
+        total_matches: 113,
+        match_strategy: 'fuzzy',
+      });
+      const text = expectAllText(result.content);
+      expect(text).toContain('113');
+      const { related } = refConstantLookup.output.parse(result.structuredContent);
+      expect(related).toHaveLength(Math.min(10, Math.max(113 - offset, 0)));
+      for (const item of related) {
+        expect(item.name).not.toBe('electron mass');
+        expect(text).toContain(item.name);
+        expect(text).toContain(item.symbol ?? 'symbol unavailable');
+        names.add(item.name);
+      }
+      if (offset < 110) {
+        expect(result.structuredContent).toMatchObject({ nextOffset: offset + 10 });
+        expect(text).toContain(`Next Offset:** ${offset + 10}`);
+      } else {
+        expect(result.structuredContent).not.toHaveProperty('nextOffset');
+        expect(text).not.toContain('Next Offset');
+      }
+    }
+    expect(names.size).toBe(113);
+  });
+
+  it.each([
+    ['mass', 'electron mass'],
+    ['radius', 'Bohr radius'],
+    ['permittivity', 'vacuum electric permittivity'],
+    ['electron', 'elementary charge'],
+    ['k', 'Boltzmann constant'],
+    ['u', 'atomic mass constant'],
+  ])('retains the curated primary for %s', async (query, name) => {
+    const result = await runToolContract(refConstantLookup, { query });
+    expect(result.structuredContent).toMatchObject({ name });
+    expect(expectAllText(result.content)).toContain(name);
+  });
+
   it('returns speed of light by exact name', async () => {
     const ctx = createMockContext({ errors: refConstantLookup.errors });
     const input = refConstantLookup.input.parse({ query: 'speed of light' });
@@ -143,6 +404,7 @@ describe('refConstantLookup', () => {
       name: 'speed of light in vacuum',
       symbol: 'c',
       value: 299792458,
+      value_truncated: false,
       unit: 'm s⁻¹',
       uncertainty: null,
       uncertainty_relative: 'exact (defined)',
@@ -171,11 +433,12 @@ describe('refConstantLookup', () => {
       name: 'some constant',
       symbol: 'X',
       value: 1.23,
+      value_truncated: false,
       unit: 'kg',
       uncertainty: 0.01,
       uncertainty_relative: '8.1e-6',
       description: 'A test constant.',
-      codata_id: null,
+      codata_id: 'some-constant',
       exact: false,
       match_strategy: 'fuzzy' as const,
       dataset_version: 'CODATA 2022',
@@ -192,7 +455,7 @@ describe('refConstantLookup', () => {
     const input = refConstantLookup.input.parse({ query: 'molar volume' });
     const result = await refConstantLookup.handler(input, ctx);
     expect(result.name).toBe('molar volume of ideal gas (STP)');
-    expect(result.value).toBe(0.02241396954);
+    expect(result.value).toBe(0.022413969545014137);
     expect(result.uncertainty_relative).toBe('exact (at 273.15 K, 101.325 kPa / 1 atm)');
     expect(result.exact).toBe(true);
   });
@@ -240,9 +503,16 @@ describe('refConstantLookup', () => {
       expect(relatedNames).not.toContain('Planck constant');
       expect(relatedNames).not.toContain('reduced Planck constant');
       expect(relatedNames).not.toContain('Avogadro constant');
-      // None of these three shares a real domain token with any other entry, so
-      // an empty related[] is the correct result (better than noise, per #33).
-      expect(result.related).toHaveLength(0);
+      // The full table includes Rydberg conversions and conventional electrical values.
+      expect(relatedNames).toEqual(
+        query === 'Rydberg constant'
+          ? [
+              'Rydberg constant times c in Hz',
+              'Rydberg constant times hc in eV',
+              'Rydberg constant times hc in J',
+            ]
+          : [`conventional value of ${query}`],
+      );
     }
   });
 
@@ -311,12 +581,46 @@ describe('refConstantLookup', () => {
     }
   });
 
-  it('resolves all 30 non-null codata_id slugs verbatim and space-separated as exact_name while keeping canonical symbols exact_symbol (#72)', async () => {
-    const withCodataId = constants.filter((c) => c.codata_id !== null);
-    expect(withCodataId).toHaveLength(30);
+  it('covers the complete NIST listing with distinct slugs', () => {
+    expect(quantities).toHaveLength(355);
+    expect(quantities.filter((q) => q.value_truncated)).toHaveLength(53);
+    expect(quantities.filter((q) => q.uncertainty === null)).toHaveLength(81);
+    expect(quantities.filter((q) => q.value < 0)).toHaveLength(33);
+    expect(quantities.filter((q) => q.unit === 'dimensionless')).toHaveLength(93);
+    expect(constants).toHaveLength(355);
+    expect(new Set(constants.map((c) => c.codata_id)).size).toBe(355);
+    expect(constants.filter((c) => c.symbol !== null)).toHaveLength(32);
+  });
 
-    for (const c of withCodataId) {
-      const slug = c.codata_id!;
+  it.each(quantities)(
+    'resolves the NIST name $name exactly',
+    async ({ name: query, value, unit, uncertainty }) => {
+      const result = await runToolContract(refConstantLookup, { query, limit: 1 });
+      const displayUnit =
+        query === 'Planck constant' ? 'J s' : query === 'von Klitzing constant' ? 'Ω' : unit;
+      expect(result.structuredContent).toMatchObject({
+        value,
+        unit: displayUnit,
+        uncertainty,
+        match_strategy: 'exact_name',
+      });
+      expect(expectAllText(result.content)).toContain(String(value));
+    },
+  );
+
+  it.each([{ limit: 0 }, { offset: -1 }, { limit: 1.5 }])(
+    'rejects invalid pagination %j',
+    async (params) => {
+      const result = await runToolContract(refConstantLookup, { query: 'mass', ...params });
+      expect(result.structuredContent).toMatchObject({ error: { code: -32602 } });
+      expect(expectAllText(result.content)).toContain(Object.keys(params)[0]!);
+    },
+  );
+
+  it.each(constants)(
+    'resolves $codata_id verbatim and space-separated as exact_name while keeping canonical symbols exact_symbol (#72)',
+    async (c) => {
+      const slug = c.codata_id;
       const spaced = slug.replaceAll('-', ' ');
       for (const query of [slug, spaced]) {
         const result = await runToolContract(refConstantLookup, { query });
@@ -328,14 +632,15 @@ describe('refConstantLookup', () => {
           match_strategy: 'exact_name',
         });
       }
+      if (c.symbol === null) return;
       const bySymbol = await runToolContract(refConstantLookup, { query: c.symbol });
       expect(bySymbol.isError).toBeFalsy();
       expect(bySymbol.structuredContent).toMatchObject({
         name: c.name,
         match_strategy: 'exact_symbol',
       });
-    }
-  });
+    },
+  );
 
   it('returns CODATA 2022 values and uncertainties for neutron mass and proton-electron mass ratio (#63)', async () => {
     const neutron = await runToolContract(refConstantLookup, { query: 'neutron mass' });
