@@ -39,6 +39,80 @@ const expectedAliases = [
   'g/cc',
   'lb/ft³',
   'lb/in³',
+  'µm',
+  'μm',
+  'Å',
+  'N·m',
+  'lbf·ft',
+  'lbf·in',
+  'm/s²',
+  'ft/s²',
+  'mL',
+  'L',
+  'µL',
+  'μL',
+  'uL',
+  'cc',
+  'lbs',
+  'µg',
+  'μg',
+  'ug',
+  'µs',
+  'μs',
+  '°C',
+  '°F',
+  'sq ft',
+  'sq m',
+  'fl oz',
+  'tbsp',
+  'hr',
+  'sec',
+  'kn',
+  'kt',
+  'mm²',
+  'cm²',
+  'm²',
+  'km²',
+  'in²',
+  'ft²',
+  'yd²',
+  'mi²',
+  'mm³',
+  'cm³',
+  'm³',
+  'km³',
+  'in³',
+  'ft³',
+  'yd³',
+  ...[
+    'mm3',
+    'cm3',
+    'ml',
+    'cl',
+    'dl',
+    'l',
+    'kl',
+    'm3',
+    'km3',
+    'tsp',
+    'Tbs',
+    'in3',
+    'fl-oz',
+    'cup',
+    'pnt',
+    'qt',
+    'gal',
+    'ft3',
+    'yd3',
+  ].map((unit) => `${unit}/sec`),
+  ...['l', 'kl', 'm3', 'in3', 'fl-oz', 'pnt', 'gal', 'ft3', 'yd3'].map((unit) => `${unit}/hr`),
+  ...['µL', 'μL', 'uL', 'cc', 'mL', 'tbsp', 'mm³', 'cm³', 'km³'].flatMap((unit) => [
+    `${unit}/s`,
+    `${unit}/sec`,
+  ]),
+  ...['L', 'm³', 'in³', 'fl oz', 'ft³', 'yd³'].flatMap((unit) =>
+    ['s', 'sec', 'min', 'h', 'hr'].map((time) => `${unit}/${time}`),
+  ),
 ];
 const expectedCustom = [
   'atm',
@@ -57,10 +131,43 @@ const expectedCustom = [
   'g/L',
   'lb/ft3',
   'lb/in3',
+  'N',
+  'kN',
+  'lbf',
+  'kgf',
+  'dyn',
+  'N.m',
+  'lbf.ft',
+  'lbf.in',
+  'm/s2',
+  'ft/s2',
+  'g_n',
+  'um',
+  'angstrom',
+  'au',
+  'ly',
+  'pc',
+  'nanometer',
+  'MJ',
+  'GJ',
+  'erg',
+  'therm',
+  'mbar',
+  'GPa',
+  'inHg',
+  'ng',
+  'gr',
+  'ozt',
+  'ct',
+  'long-ton',
+  '%',
 ];
 
 /** Description measure names → returned measure names. */
 const DESCRIBED_MEASURES: Record<string, string> = {
+  force: 'force',
+  torque: 'torque',
+  acceleration: 'acceleration',
   length: 'length',
   density: 'density',
   area: 'area',
@@ -104,10 +211,84 @@ function describedUnitLists(): Map<string, string[]> {
 
 describe('refUnitConvert', () => {
   it.each([
+    [1, 'g', 'mg', 1000],
+    [1, 'kg', 'mcg', 1e9],
+    [1, 'mcg', 'mg', 0.001],
+    [1, 'ft', 'in', 12],
+    [1, 'ft', 'yd', 1 / 3],
+    [1, 'mi', 'in', 63360],
+    [1, 'mi2', 'in2', 4014489600],
+    [-3, 'mm', 'cm', -0.3],
+    [12.5, 'mm3', 'm3', 1.25e-8],
+    [1, 'troy ounce', 'g', 31.1034768],
+    [1, 'Å', 'nanometer', 0.1],
+    [1, 'ksi', 'psi', 1000],
+    [1, 'ft3/min', 'ft3/s', 1 / 60],
+    [1, 'atm', 'torr', 760],
+    [100, 'mi', 'km', 160.9344],
+  ])('returns the exact decimal for %d %s → %s', async (value, from, to, expected) => {
+    const result = await runToolContract(refUnitConvert, { value, from, to });
+    expect(result.structuredContent).toMatchObject({ result: expected });
+    expect(expectText(result.content)).toContain(`Full precision: ${expected}\n`);
+  });
+
+  it.each(['\u212B', 'A\u030A'])('accepts the canonically equivalent ångström %j', async (from) => {
+    const result = await runToolContract(refUnitConvert, { value: 1, from, to: 'm' });
+    expect(result.structuredContent).toMatchObject({ from_unit: from, result: 1e-10 });
+    expect(expectText(result.content)).toContain('Measure: length');
+  });
+
+  it.each([
+    ['m/s^2', 'ft/s²', 3.280839895013123],
+    ['kg/m^3', 'g/cm^3', 0.001],
+    ['m^3/s', 'L/min', 60000],
+    ['N\u22C5m', 'lbf\u22C5ft', 0.7375621492772654],
+    ['metric ton', 'kg', 1000],
+    ['kg', 'metric tons', 0.001],
+  ])('converts the typed forms %s → %s', async (from, to, expected) => {
+    const result = await runToolContract(refUnitConvert, { value: 1, from, to });
+    expect(result.structuredContent).toMatchObject({
+      from_unit: from,
+      to_unit: to,
+      result: expect.closeTo(expected, 15),
+    });
+    expect(expectText(result.content)).toContain('Full precision');
+  });
+
+  it.each(['m^4', 'm^', '^2', 'm^23'])('declines the power %s', async (from) => {
+    const result = await runToolContract(refUnitConvert, { value: 1, from, to: 'm2' });
+    expect(result.structuredContent).toMatchObject({ error: { data: { reason: 'unknown_unit' } } });
+  });
+
+  it.each(['light-year', 'Light-Years'])('resolves the hyphenated name %s', async (from) => {
+    const result = await runToolContract(refUnitConvert, { value: 1, from, to: 'km' });
+    expect(result.structuredContent).toMatchObject({
+      result: 9460730472580.8,
+      notice: expect.stringContaining(`'${from}' → ly`),
+    });
+    expect(expectAllText(result.content)).toContain('Full-name match');
+  });
+
+  it.each([
+    'gr = grain',
+    'ozt = troy ounce',
+    'ct = metric carat',
+    'lb or lbs = avoirdupois pound',
+    'krm = Swedish',
+    'tsk = Swedish',
+    'msk = Swedish',
+    'kkp = Swedish',
+    'glas = Swedish',
+    'kanna = Swedish',
+  ])('states the convention %s', (gloss) => {
+    expect(refUnitConvert.description).toContain(gloss);
+  });
+
+  it.each([
     ['h', 'min', 60, '60.0000', 'time'],
-    ['ha', 'ac', 2.4710514233241505, '2.4711', 'area'],
+    ['ha', 'ac', 2.4710538146716536, '2.4711', 'area'],
     ['A', 'mA', 1000, '1000.00', 'current'],
-    ['l/s', 'gal/min', 15.850323140625001, '15.8503', 'volumeFlowRate'],
+    ['l/s', 'gal/min', 15.850323141488905, '15.8503', 'volumeFlowRate'],
   ])(
     'converts %s to %s on both response surfaces',
     async (from, to, expected, rounded, measure) => {
@@ -126,6 +307,213 @@ describe('refUnitConvert', () => {
       );
     },
   );
+
+  it.each([
+    [1, 'cm2', 'm2', 0.0001, '1.0000e-4'],
+    [1, 'mi2', 'ac', 640, '640.0000'],
+    [12, 'in', 'ft', 1, '1.0000'],
+    [1, 'ft3/min', 'ft3/h', 60, '60.0000'],
+  ])('preserves %d %s → %s', async (value, from, to, result, result_precision) => {
+    const response = await runToolContract(refUnitConvert, { value, from, to });
+    expect(response.structuredContent).toMatchObject({ result, result_precision });
+    expect(expectText(response.content)).toContain(`**${result_precision} ${to}**`);
+  });
+
+  it.each([
+    [32, 'F', 'C'],
+    [0, 'km', 'mi'],
+    [-0, 'm', 'm'],
+  ])('prints a plain zero for %d %s → %s', async (value, from, to) => {
+    const response = await runToolContract(refUnitConvert, { value, from, to });
+    expect(response.structuredContent).toMatchObject({ result_precision: '0' });
+    expect(expectText(response.content)).toContain(`**0 ${to}**\nFull precision: 0\n`);
+  });
+
+  it.each([
+    [250, 'mL', 'L', 0.25],
+    [1, 'µL', 'mm³', 1],
+    [1, 'μL', 'uL', 1],
+    [1, 'cc', 'cm³', 1],
+    [1, 'lbs', 'lb', 1],
+    [1, 'µg', 'μg', 1],
+    [1, 'ug', 'mcg', 1],
+    [1, 'µs', 'μs', 1],
+    [1, 'sq ft', 'ft²', 1],
+    [1, 'sq m', 'm²', 1],
+    [1, 'fl oz', 'tbsp', 2],
+    [1, 'hr', 'sec', 3600],
+    [1, 'kn', 'kt', 1],
+    [1, 'kt', 'kph', 1.852],
+    [32, '°F', '°C', 0],
+    [-273.15, '°C', 'K', 0],
+    [1, 'µL/sec', 'mm³/s', 1],
+    [1, 'L/hr', 'l/h', 1],
+    [1, 'fl oz/hr', 'fl-oz/h', 1],
+    [1, 'lbf·ft', 'lbf.in', 12],
+    [1, 'm/s²', 'm/s2', 1],
+    [1, 'µm', 'μm', 1],
+    [1, 'MJ', 'kJ', 1000],
+    [1, '%', 'ppm', 10000],
+    [1, 'kN', 'N', 1000],
+    [1, 'Å', 'angstrom', 1],
+    [1, 'g_n', 'm/s²', 9.80665],
+    [1, 'in', 'mm', 25.4],
+    [1, 'gal', 'L', 3.785411784],
+    [1, 't', 'kg', 907.18474],
+    [Number.MIN_VALUE, 'ng', 'ng', Number.MIN_VALUE],
+    [1e-315, 'ng', 'mcg', 1e-318],
+    [1e308, 'pc', 'pc', 1e308],
+  ])('converts %d %s → %s without a name notice', async (value, from, to, result) => {
+    const response = await runToolContract(refUnitConvert, { value, from, to });
+    expect(response.structuredContent).toMatchObject({ from_unit: from, to_unit: to, result });
+    expect(response.structuredContent).not.toHaveProperty('notice');
+    expect(expectText(response.content)).toContain(`Full precision: ${result}\n`);
+  });
+
+  it.each([
+    ['centimeters', 'cm'],
+    ['Centimetre', 'cm'],
+    ['square centimeters', 'cm2'],
+    ['Square CENTIMETRES', 'cm2'],
+    ['microlitres', 'mm3'],
+    ['microliter', 'mm3'],
+    ['kilonewtons', 'kN'],
+    ['pounds-force', 'lbf'],
+    ['nanometres', 'nanometer'],
+    ['feet per second squared', 'ft/s2'],
+    ['newton metres', 'N.m'],
+    ['percent', '%'],
+    ['troy ounces', 'ozt'],
+    ['light years', 'ly'],
+    ['megajoules', 'MJ'],
+    ['inches of mercury', 'inHg'],
+  ])('reports the canonical unit of %s on either side', async (name, unit) => {
+    for (const [from, to] of [
+      [name, unit],
+      [unit, name],
+    ] as const) {
+      const response = await runToolContract(refUnitConvert, { value: 1, from, to });
+      expect(response.structuredContent).toMatchObject({
+        result: 1,
+        notice: expect.stringContaining(`'${name}' → ${unit}`),
+      });
+      expect(expectAllText(response.content)).toContain(name);
+      expect(expectAllText(response.content)).toContain('Full-name match');
+    }
+  });
+
+  it.each([
+    ['centimeters', 'm2', 1, 'incompatible_units'],
+    ['N·m', 'J', 1, 'incompatible_units'],
+    ['kn', 'kN', 1, 'incompatible_units'],
+    ['g', 'g_n', 1, 'incompatible_units'],
+    ['°C', 'C', -274, 'below_absolute_zero'],
+    ['°F', '°F', -460, 'below_absolute_zero'],
+    ['pc', 'Å', 1e308, 'result_out_of_range'],
+    ['Nm', 'J', 1, 'unknown_unit'],
+  ])('reports %s → %s failure and recovery', async (from, to, value, reason) => {
+    const response = await runToolContract(refUnitConvert, { value, from, to });
+    expect(response.structuredContent).toMatchObject({
+      error: { data: { reason, recovery: { hint: expect.any(String) } } },
+    });
+    expect(expectAllText(response.content)).toContain(reason);
+    expect(expectAllText(response.content)).toContain('Recovery:');
+  });
+
+  it.each([
+    ['in', 'm', 0.0254],
+    ['ft', 'm', 0.3048],
+    ['ft-us', 'm', 1200 / 3937],
+    ['yd', 'm', 0.9144],
+    ['mi', 'm', 1609.344],
+    ['in²', 'm²', 0.00064516],
+    ['ft²', 'm²', 0.09290304],
+    ['yd²', 'm²', 0.83612736],
+    ['ac', 'm²', 4046.8564224],
+    ['mi²', 'm²', 2589988.110336],
+    ['oz', 'kg', 0.028349523125],
+    ['lb', 'kg', 0.45359237],
+    ['t', 'kg', 907.18474],
+    ['st', 'kg', 6.35029318],
+    ['knot', 'm/s', 1852 / 3600],
+    ['ft/s', 'm/s', 0.3048],
+    ['min/mi', 's/m', 60 / 1609.344],
+    ['psi', 'Pa', 6894.757293168361],
+    ['ksi', 'Pa', 6894757.29316836],
+    ['ft-cd', 'lx', 10.763910416709722],
+    ['kN', 'N', 1000],
+    ['lbf', 'N', 4.4482216152605],
+    ['kgf', 'N', 9.80665],
+    ['dyn', 'N', 1e-5],
+    ['lbf.ft', 'N·m', 1.3558179483314003],
+    ['lbf·in', 'N.m', 0.1129848290276167],
+    ['ft/s²', 'm/s2', 0.3048],
+    ['g_n', 'm/s²', 9.80665],
+    ['um', 'm', 1e-6],
+    ['Å', 'm', 1e-10],
+    ['nanometers', 'm', 1e-9],
+    ['au', 'm', 149597870700],
+    ['ly', 'm', 9460730472580800],
+    ['pc', 'au', 206264.80624709636],
+    ['MJ', 'kWh', 1 / 3.6],
+    ['GJ', 'J', 1e9],
+    ['erg', 'J', 1e-7],
+    ['therm', 'J', 105480400],
+    ['mbar', 'Pa', 100],
+    ['GPa', 'Pa', 1e9],
+    ['inHg', 'mmHg', 25.4],
+    ['ng', 'g', 1e-9],
+    ['gr', 'mg', 64.79891],
+    ['ozt', 'g', 31.1034768],
+    ['ct', 'g', 0.2],
+    ['long-ton', 'lb', 2240],
+    ['%', 'ppm', 10000],
+  ])('uses the standard %s ↔ %s factor across the double range', async (unit, base, factor) => {
+    for (const [from, to, value, expected] of [
+      [unit, base, 1, factor],
+      [base, unit, factor, 1],
+      [unit, unit, Number.MAX_VALUE, Number.MAX_VALUE],
+      [unit, unit, Number.MIN_VALUE, Number.MIN_VALUE],
+    ] as const) {
+      const response = await runToolContract(refUnitConvert, { from, to, value });
+      expect(response.isError).toBeFalsy();
+      const { result } = response.structuredContent as { result: number };
+      expect(Math.abs(result / expected - 1)).toBeLessThan(1e-13);
+      expect(expectAllText(response.content)).toContain(`Full precision: ${result}`);
+    }
+  });
+
+  it.each([
+    ['tsp', 0.00492892159375],
+    ['Tbs', 0.01478676478125],
+    ['in3', 0.016387064],
+    ['fl-oz', 0.0295735295625],
+    ['cup', 0.2365882365],
+    ['pnt', 0.473176473],
+    ['qt', 0.946352946],
+    ['gal', 3.785411784],
+    ['ft3', 28.316846592],
+    ['yd3', 764.554857984],
+  ])('applies US volume definitions to %s and every published rate', async (unit, liters) => {
+    const rates = convert()
+      .possibilities('volumeFlowRate')
+      .filter((rate) => rate.startsWith(`${unit}/`));
+    for (const spelling of [unit, ...rates]) {
+      const denominator = spelling.split('/')[1];
+      const seconds = denominator === 'min' ? 60 : denominator === 'h' ? 3600 : 1;
+      const base = denominator ? 'L/s' : 'L';
+      for (const [from, to, value, expected] of [
+        [spelling, base, seconds, liters],
+        [base, spelling, liters, seconds],
+      ] as const) {
+        const response = await runToolContract(refUnitConvert, { value, from, to });
+        expect(response.isError).toBeFalsy();
+        const { result } = response.structuredContent as { result: number };
+        expect(Math.abs(result / expected - 1)).toBeLessThan(1e-13);
+        expect(expectText(response.content)).toContain(`Full precision: ${result}`);
+      }
+    }
+  });
 
   it('converts kilometers to miles', async () => {
     const ctx = createMockContext({ errors: refUnitConvert.errors });
@@ -312,7 +700,7 @@ describe('refUnitConvert', () => {
     const lists = describedUnitLists();
     expect([...lists.keys()].sort()).toEqual(Object.keys(DESCRIBED_MEASURES).sort());
     expect(Object.values(DESCRIBED_MEASURES).sort()).toEqual(
-      [...convert().measures(), 'density'].sort(),
+      [...convert().measures(), 'density', 'force', 'torque', 'acceleration'].sort(),
     );
     const fieldExamples = [refUnitConvert.input.shape.from, refUnitConvert.input.shape.to].flatMap(
       (field) => [...(field.description ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]!),
@@ -353,7 +741,8 @@ describe('refUnitConvert', () => {
     expect(error.message).toBe('Unrecognized unit "xyzzy_unit".');
     expect(error.data.reason).toBe('unknown_unit');
     const { hint } = error.data.recovery;
-    expect(hint).toContain('use "C" not "°C"');
+    expect(hint).toContain('°C');
+    expect(hint).not.toContain('not "°C"');
     expect(expectText(result.content)).toContain(`Recovery: ${hint}`);
     const measures = new Set<string>();
     for (const unit of hint.split(': ')[1]!.split('. ')[0]!.split(', ')) {
@@ -446,8 +835,8 @@ describe('refUnitConvert', () => {
     );
 
     it.each([
-      [1e308, 6.213712121212122e307, '6.213712121212122e+307'],
-      [-1e308, -6.213712121212122e307, '-6.213712121212122e+307'],
+      [1e308, 6.21371192237334e307, '6.21371192237334e+307'],
+      [-1e308, -6.21371192237334e307, '-6.21371192237334e+307'],
     ])(
       'converts %d km to mi, whose result fits though km → m does not',
       async (value, expected, printed) => {
@@ -479,7 +868,7 @@ describe('refUnitConvert', () => {
       [1, 'month', 'd', 30.4375, 'time'],
       [1, 'year', 'd', 365.25, 'time'],
       [1, 'mu', 's', 1e-6, 'time'],
-      [1, 'gal', 'l', 3.7854117954011186, 'volume'],
+      [1, 'gal', 'l', 3.785411784, 'volume'],
     ])('preserves convert-units %d %s → %s (%d)', async (value, from, to, expected, measure) => {
       const result = await runToolContract(refUnitConvert, { value, from, to });
       expect(result.isError).toBeFalsy();
@@ -560,6 +949,7 @@ describe('refUnitConvert', () => {
 
       const lists = describedUnitLists();
       const described = new Set([...lists.values()].flat());
+      expect(described.size).toBe(364);
       for (const unit of [...convert().possibilities(), ...expectedAliases, ...expectedCustom]) {
         expect(described.has(unit), `missing from tool description: ${unit}`).toBe(true);
       }
@@ -576,7 +966,7 @@ describe('refUnitConvert', () => {
     it.each([
       [12, 'nmi', 'km', 22.224, 'length'],
       [1.852, 'km', 'nmi', 1, 'length'],
-      [1, 'nmi', 'mi', 1.150779484848485, 'length'],
+      [1, 'nmi', 'mi', 1.1507794480235425, 'length'],
       [1, 'nmi', 'm', 1852, 'length'],
       [7.287, 'g/cm³', 'kg/m³', 7287, 'density'],
       [1000, 'kg/m3', 'g/cm3', 1, 'density'],
@@ -588,9 +978,9 @@ describe('refUnitConvert', () => {
       [1, 'g/cm3', 'lb/in3', 0.03612729200008369, 'density'],
       [1, 'lb/in³', 'kg/m3', 27679.904710203125, 'density'],
       [1e308, 'g/cc', 'g/mL', 1e308, 'density'],
-      [12, 'mi', 'km', 19.312127382011923, 'length'],
-      [1852, 'm', 'mi', 1.150779484848485, 'length'],
-      [1, 'knot', 'km/h', 1.851999278976, 'speed'],
+      [12, 'mi', 'km', 19.312128, 'length'],
+      [1852, 'm', 'mi', 1.1507794480235425, 'length'],
+      [1, 'knot', 'km/h', 1.852, 'speed'],
       [1, 'm/h', 'km/h', 1.609344, 'speed'],
       [1, 'atm', 'torr', 760, 'pressure'],
       [1, 'atm', 'Pa', 101325, 'pressure'],
@@ -607,10 +997,10 @@ describe('refUnitConvert', () => {
       [1, 'hp', 'W', 745.6998715822702, 'power'],
       [745.6998715822702, 'W', 'hp', 1, 'power'],
       [1, 'st', 'lb', 14, 'mass'],
-      [1, 'st', 'kg', 6.350288, 'mass'],
+      [1, 'st', 'kg', 6.35029318, 'mass'],
       [1, 'gal-imp', 'l', 4.54609, 'volume'],
       [4.54609, 'l', 'gal-imp', 1, 'volume'],
-      [1, 'gal-imp', 'gal', 1.2009499218877657, 'volume'],
+      [1, 'gal-imp', 'gal', 1.200949925504855, 'volume'],
     ])(
       'converts %d %s → %s accurately on both surfaces with no notice',
       async (value, from, to, expected, measure) => {
@@ -721,7 +1111,7 @@ describe('refUnitConvert', () => {
       },
     );
 
-    it.each(['NMI', 'NM', 'nm', 'Nm', 'M', 'g/l', 'kg/M³', 'cm³', 'm³', ''])(
+    it.each(['NMI', 'NM', 'nm', 'Nm', 'M', 'g/l', 'kg/M³', 'ML', 'µL/min', 'mm³/hr', ''])(
       'rejects unsupported spelling %j',
       (to) => {
         expect(thrownBy({ value: 1, from: 'kg/m3', to })).toMatchObject({
@@ -862,20 +1252,15 @@ describe('refUnitConvert', () => {
       },
     );
 
-    it.each([
-      'centimeter',
-      'centimeters',
-      'centimetre',
-      'centimetres',
-      'matsked',
-      'matskedar',
-      'per second',
-    ])('rejects ambiguous or unstripped name %j as unknown_unit', (unit) => {
-      expect(thrownBy({ value: 1, from: unit, to: 'm' })).toMatchObject({
-        code: JsonRpcErrorCode.ValidationError,
-        data: { reason: 'unknown_unit' },
-      });
-    });
+    it.each(['matsked', 'matskedar', 'per second'])(
+      'rejects ambiguous or unstripped name %j as unknown_unit',
+      (unit) => {
+        expect(thrownBy({ value: 1, from: unit, to: 'm' })).toMatchObject({
+          code: JsonRpcErrorCode.ValidationError,
+          data: { reason: 'unknown_unit' },
+        });
+      },
+    );
 
     it('rejects incompatible full-name measures and below-absolute-zero full-name temperatures', () => {
       expect(thrownBy({ value: 1, from: 'kilometers', to: 'kilograms' })).toMatchObject({

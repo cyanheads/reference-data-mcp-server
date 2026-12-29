@@ -5,6 +5,8 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import convert from 'convert-units';
+import { safeNormalize } from '../unicode/safe-normalize.js';
+import { unitCatalog } from './unit-catalog.js';
 
 export interface ConversionResult {
   from_unit: string;
@@ -25,14 +27,6 @@ export interface ConversionOutcome {
   result: ConversionResult;
 }
 
-interface CustomUnit {
-  base: string;
-  factor: number;
-  measure: string;
-  plural: string;
-  singular: string;
-}
-
 interface ResolvedUnit {
   measure: string;
   unit: string;
@@ -40,200 +34,12 @@ interface ResolvedUnit {
 }
 
 function formatPrecision(n: number): string {
+  if (n === 0) return '0';
   if (Math.abs(n) >= 1000) return n.toFixed(2);
   if (Math.abs(n) >= 1) return n.toFixed(4);
   if (Math.abs(n) >= 0.001) return n.toFixed(6);
   return n.toExponential(4);
 }
-
-/**
- * Everyday spellings mapped to library or custom units ("m/h" is mile per hour;
- * digital KB–TB are already powers of 1024, so IEC KiB–TiB map directly to them). Exact and
- * case-sensitive like library units (`mW` and `MW` differ), and a Map so prototype keys such as
- * "constructor" never match. Only spellings absent from every library measure belong here.
- */
-const UNIT_ALIASES = new Map<string, string>([
-  ['mph', 'm/h'],
-  ['mi/h', 'm/h'],
-  ['kph', 'km/h'],
-  ['KiB', 'KB'],
-  ['MiB', 'MB'],
-  ['GiB', 'GB'],
-  ['TiB', 'TB'],
-  ['kg/m³', 'kg/m3'],
-  ['g/cm³', 'g/cm3'],
-  ['g/cc', 'g/cm3'],
-  ['lb/ft³', 'lb/ft3'],
-  ['lb/in³', 'lb/in3'],
-]);
-
-/**
- * Linear custom units absent from convert-units 2.3.4, defined by exact or NIST/CODATA factors
- * against a same-measure base. Density has no library units, so all entries share kg/m3.
- */
-const CUSTOM_UNITS = new Map<string, CustomUnit>([
-  [
-    'nmi',
-    {
-      measure: 'length',
-      base: 'm',
-      factor: 1852,
-      singular: 'nautical mile',
-      plural: 'nautical miles',
-    },
-  ],
-  [
-    'kg/m3',
-    {
-      measure: 'density',
-      base: 'kg/m3',
-      factor: 1,
-      singular: 'kilogram per cubic meter',
-      plural: 'kilograms per cubic meter',
-    },
-  ],
-  [
-    'g/cm3',
-    {
-      measure: 'density',
-      base: 'kg/m3',
-      factor: 1000,
-      singular: 'gram per cubic centimeter',
-      plural: 'grams per cubic centimeter',
-    },
-  ],
-  [
-    'g/mL',
-    {
-      measure: 'density',
-      base: 'kg/m3',
-      factor: 1000,
-      singular: 'gram per milliliter',
-      plural: 'grams per milliliter',
-    },
-  ],
-  [
-    'g/L',
-    {
-      measure: 'density',
-      base: 'kg/m3',
-      factor: 1,
-      singular: 'gram per liter',
-      plural: 'grams per liter',
-    },
-  ],
-  [
-    'lb/ft3',
-    {
-      measure: 'density',
-      base: 'kg/m3',
-      factor: 0.45359237 / 0.3048 ** 3,
-      singular: 'pound per cubic foot',
-      plural: 'pounds per cubic foot',
-    },
-  ],
-  [
-    'lb/in3',
-    {
-      measure: 'density',
-      base: 'kg/m3',
-      factor: 0.45359237 / 0.0254 ** 3,
-      singular: 'pound per cubic inch',
-      plural: 'pounds per cubic inch',
-    },
-  ],
-  [
-    'atm',
-    {
-      measure: 'pressure',
-      base: 'Pa',
-      factor: 101325,
-      singular: 'atmosphere',
-      plural: 'atmospheres',
-    },
-  ],
-  [
-    'mmHg',
-    {
-      measure: 'pressure',
-      base: 'Pa',
-      factor: 133.322387415,
-      singular: 'millimeter of mercury',
-      plural: 'millimeters of mercury',
-    },
-  ],
-  [
-    'cal',
-    {
-      measure: 'energy',
-      base: 'J',
-      factor: 4.184,
-      singular: 'calorie',
-      plural: 'calories',
-    },
-  ],
-  [
-    'kcal',
-    {
-      measure: 'energy',
-      base: 'J',
-      factor: 4184,
-      singular: 'kilocalorie',
-      plural: 'kilocalories',
-    },
-  ],
-  [
-    'BTU',
-    {
-      measure: 'energy',
-      base: 'J',
-      factor: 1055.05585262,
-      singular: 'British thermal unit',
-      plural: 'British thermal units',
-    },
-  ],
-  [
-    'eV',
-    {
-      measure: 'energy',
-      base: 'J',
-      factor: 1.602176634e-19,
-      singular: 'electronvolt',
-      plural: 'electronvolts',
-    },
-  ],
-  [
-    'hp',
-    {
-      measure: 'power',
-      base: 'W',
-      // Exact IEEE-754 value of 550 * 0.45359237 * 9.80665 * 0.3048 (= 745.69987158227022 W)
-      factor: 745.6998715822702,
-      singular: 'horsepower',
-      plural: 'horsepower',
-    },
-  ],
-  [
-    'st',
-    {
-      measure: 'mass',
-      base: 'lb',
-      factor: 14,
-      singular: 'stone',
-      plural: 'stones',
-    },
-  ],
-  [
-    'gal-imp',
-    {
-      measure: 'volume',
-      base: 'l',
-      factor: 4.54609,
-      singular: 'imperial gallon',
-      plural: 'imperial gallons',
-    },
-  ],
-]);
 
 /** Expand US/UK `-er`/`-re` spellings so mixed library names (`Meter`, `Litre`, `Kilometre`) match both ways. */
 function spellingVariants(name: string): string[] {
@@ -283,19 +89,22 @@ function buildLookupTables(): {
     }
   };
 
-  for (const unit of convert().list()) {
-    registerNames(unit.abbr, unit.measure, unit.singular, unit.plural);
+  for (const { abbr, measure, singular, plural } of unitCatalog.units) {
+    registerNames(abbr, measure, singular, plural);
   }
-  for (const [abbr, unit] of CUSTOM_UNITS) {
-    registerNames(abbr, unit.measure, unit.singular, unit.plural);
-  }
-  // convert-units names mt "Metric Tonne(s)" and t "Ton(s)"; expose bare "tonne(s)" for mt.
+  registerNames('mm3', 'volume', 'microliter', 'microliters');
+  registerNames('mm3/s', 'volumeFlowRate', 'microliter per second', 'microliters per second');
+  // convert-units names mt "Metric Tonne(s)" and t "Ton(s)".
   addCandidate('tonne', 'mt');
   addCandidate('tonnes', 'mt');
+  addCandidate('metric ton', 'mt');
+  addCandidate('metric tons', 'mt');
+  addCandidate('light-year', 'ly');
+  addCandidate('light-years', 'ly');
 
   const fullNameMap = new Map<string, string>();
   for (const [name, targets] of candidates) {
-    // Drop ambiguous names (e.g., centimeter(s) → cm/cm2, matsked(ar) → krm/msk).
+    // Drop ambiguous names (matsked and matskedar refer to both krm and msk).
     if (targets.size === 1) {
       const [only] = targets;
       if (only !== undefined) fullNameMap.set(name, only);
@@ -327,8 +136,13 @@ export class UnitsService {
     this.fullNameMap = tables.fullNameMap;
   }
 
-  private resolveUnit(raw: string): ResolvedUnit | null {
-    const exact = this.measures.has(raw) ? raw : UNIT_ALIASES.get(raw);
+  private resolveUnit(input: string): ResolvedUnit | null {
+    // NFC folds the ångström sign (U+212B) and a decomposed Å into the registered letter. A caret
+    // before a power and the dot operator (U+22C5) are typed forms of m² and N·m.
+    const raw = safeNormalize(input.trim(), 'NFC')
+      .replace(/\^(?=[23](?!\d))/g, '')
+      .replaceAll('\u22C5', '·');
+    const exact = unitCatalog.exact.get(raw);
     const unit = exact ?? this.fullNameMap.get(raw.toLowerCase());
     if (unit === undefined) return null;
     const measure = this.measures.get(unit);
@@ -344,7 +158,7 @@ export class UnitsService {
   ): ConversionOutcome | ConversionError {
     ctx.log.debug('Unit convert', { value, from, to });
 
-    // Lookup order: exact library/custom abbr → exact UNIT_ALIASES → case-insensitive full name.
+    // Exact symbols and aliases take precedence over case-insensitive full names.
     // Results and errors echo the caller's spelling.
     const fromResolved = this.resolveUnit(from);
     const toResolved = this.resolveUnit(to);
@@ -392,50 +206,19 @@ export class UnitsService {
       // (1e-310 eV → eV).
       result = value;
     } else {
-      const fromCustom = CUSTOM_UNITS.get(fromUnit);
-      const toCustom = CUSTOM_UNITS.get(toUnit);
-
-      if (!fromCustom && !toCustom) {
-        try {
-          result = convert(value).from(fromUnit).to(toUnit);
-        } catch (err) {
-          throw new Error(
-            `Unit conversion from "${from}" to "${to}" failed: ${err instanceof Error ? err.message : String(err)}. Ensure both units measure the same quantity.`,
-            { cause: err },
-          );
-        }
-
-        /**
-         * convert-units scales to its anchor unit first (km → m), which overflows for some values
-         * whose result still fits (1e308 km is 6.2e307 mi). Every measure but temperature is linear,
-         * so the result is the value times the one-unit factor; only a result that is itself beyond
-         * a double fails. Temperature's shift-and-scale path overflows only when its result does.
-         */
-        if (!Number.isFinite(result) && measure !== 'temperature') {
-          result = value * convert(1).from(fromUnit).to(toUnit);
-        }
+      const scaled = unitCatalog.scaled(value, fromUnit, toUnit);
+      if (scaled !== undefined) {
+        result = scaled;
       } else {
-        const fromBase = fromCustom?.base ?? fromUnit;
-        const fromFactor = fromCustom?.factor ?? 1;
-        const toBase = toCustom?.base ?? toUnit;
-        const toFactor = toCustom?.factor ?? 1;
-
-        const inFromBase = value * fromFactor;
-        if (Number.isFinite(inFromBase)) {
-          const inToBase =
-            fromBase === toBase ? inFromBase : convert(inFromBase).from(fromBase).to(toBase);
-          result = inToBase / toFactor;
-        } else {
-          result = Number.POSITIVE_INFINITY;
-        }
-
-        if (!Number.isFinite(result)) {
-          const unitRatio = fromBase === toBase ? 1 : convert(1).from(fromBase).to(toBase);
-          result = value * ((fromFactor * unitRatio) / toFactor);
+        result = convert(value).from(fromUnit).to(toUnit);
+        if (
+          measure !== 'temperature' &&
+          (!Number.isFinite(result) || Math.abs(result) < 2 ** -1022)
+        ) {
+          result = value * convert(1).from(fromUnit).to(toUnit);
         }
       }
     }
-
     if (!Number.isFinite(result)) {
       return { error: 'result_out_of_range', value, from, to };
     }
