@@ -40,8 +40,7 @@ export function expectAllText(blocks: ContentBlock[]): string {
     .join('\n');
 }
 
-/** Matches the active runtime's timezone `dataset_version` format (`IANA tzdata` on Node, `ICU` on Bun). */
+/** The same bundled rules and metadata versions appear on both runtimes. */
 export function expectedTimezoneDatasetVersionPattern(): RegExp {
-  const { tz } = process.versions as Readonly<{ tz?: string }>;
-  return tz ? /^IANA tzdata .+, @vvo\/tzdb \d+\.\d+\.\d+/ : /^ICU .+, @vvo\/tzdb \d+\.\d+\.\d+/;
+  return /^IANA tzdata 2026f, @vvo\/tzdb \d+\.\d+\.\d+/;
 }

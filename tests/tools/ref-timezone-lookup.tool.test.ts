@@ -3,11 +3,10 @@
  * @module tests/tools/ref-timezone-lookup.tool.test
  */
 
-import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { ZONE_COUNTRIES } from '@/data/timezone-rules.js';
 import { refTimezoneLookup } from '@/mcp-server/tools/definitions/ref-timezone-lookup.tool.js';
 import { getTimezoneService, initTimezoneService } from '@/services/timezone/timezone-service.js';
 import { expectedTimezoneDatasetVersionPattern, expectText } from '../test-helpers.js';
@@ -59,16 +58,169 @@ function expectLinearCpuCost(
 }
 
 describe('refTimezoneLookup', () => {
+  it('maps every listed zone.tab spelling in both directions', () => {
+    const service = getTimezoneService();
+    const rows = ZONE_COUNTRIES.split(';');
+    expect(rows).toHaveLength(418);
+    for (const pair of rows) {
+      const code = pair.slice(0, 2);
+      const id = pair.slice(3);
+      expect(service.getTimezonesByCountry(code)).toContain(id);
+      expect(service.readNamedZone(id)?.countries).toEqual([code]);
+      expect(service.conversionCandidateDetails(id)).toEqual([{ iana_id: id, countries: [code] }]);
+    }
+    for (const code of ['AC', 'BV', 'HM', 'TA', 'XK'])
+      expect(service.getTimezonesByCountry(code)).toEqual([]);
+    expect(service.readNamedZone('US/Eastern')?.countries).toEqual([]);
+  });
+
+  it('includes abbreviations in use for only the final hours of the UTC year', async () => {
+    for (const [year, present] of [
+      ['1916', false],
+      ['1917', true],
+    ] as const) {
+      const result = await runToolContract(refTimezoneLookup, {
+        query: 'IST',
+        at: `${year}-01-01`,
+      });
+      expect(result.isError).toBe(true);
+      expect(expectText(result.content).includes('Asia/Jerusalem')).toBe(present);
+      expect(JSON.stringify(result.structuredContent).includes('Asia/Jerusalem')).toBe(present);
+    }
+  });
+
+  it.each([
+    ['UTC', '0099-01-01', null, null],
+    ['America/Vancouver', '2026-12-28', '2026-03-08T10:00:00Z', null],
+    ['Australia/Lord_Howe', '2027-01-01', '2026-10-03T15:30:00Z', '2027-04-03T15:00:00Z'],
+    ['America/Los_Angeles', '2427-01-01', '2426-11-01T09:00:00Z', '2427-03-14T10:00:00Z'],
+    ['America/Los_Angeles', '2827-01-01', '2826-11-01T09:00:00Z', '2827-03-14T10:00:00Z'],
+  ] as const)('returns adjacent offset changes for %s at %s', async (query, at, previous, next) => {
+    const result = await runToolContract(refTimezoneLookup, { query, at });
+    expect(result.structuredContent).toMatchObject({
+      timezones: [
+        {
+          previous_transition: previous ? expect.objectContaining({ at: previous }) : null,
+          next_transition: next ? expect.objectContaining({ at: next }) : null,
+        },
+      ],
+    });
+    const text = expectText(result.content);
+    expect(text).toContain(previous ?? 'Previous transition:** none');
+    expect(text).toContain(next ?? 'Next transition:** none');
+    if (query === 'Australia/Lord_Howe') {
+      expect(text).toContain('2027-04-04T02:00:00 (+11:00) → 2027-04-04T01:30:00 (+10:30)');
+    }
+  });
+  it.each(['US/Eastern', 'EST', 'CET', 'PST8PDT', 'US/Pacific-New', 'Canada/East-Saskatchewan'])(
+    'retains the named zone %s',
+    async (query) => {
+      const result = await runToolContract(refTimezoneLookup, { query, at: '2026-01-01' });
+      expect(result.structuredContent).toMatchObject({ timezones: [{ iana_id: query }] });
+      expect(expectText(result.content)).toContain(query);
+    },
+  );
+
+  it.each([
+    ['America/Vancouver', '2026-12-28', -7, -7, 'MST', null],
+    ['America/Winnipeg', '2026-12-28', -5, -5, 'EST', null],
+    ['Africa/Casablanca', '2026-12-28', 0, 0, 'GMT', null],
+    ['Asia/Tokyo', '2026-12-28', 9, 9, 'JST', null],
+    ['Asia/Almaty', '2024-01-20', 6, 6, 'GMT+6', null],
+    ['Europe/Berlin', '2050-07-01', 2, 1, 'CET', 'CEST'],
+    ['Europe/Dublin', '2050-07-01', 1, 0, 'GMT', 'IST'],
+    ['Australia/Sydney', '2050-01-01', 11, 10, 'AEST', 'AEDT'],
+    ['Australia/Lord_Howe', '2050-01-01', 11, 10.5, 'GMT+10:30', 'GMT+11'],
+    ['UTC', '0099-01-01', 0, 0, 'UTC', null],
+  ] as const)(
+    'uses rearguard rules for %s on %s',
+    async (query, at, current_offset_hours, standard_offset_hours, standard_abbreviation, dst_abbreviation) => {
+      const result = await runToolContract(refTimezoneLookup, { query, at });
+      expect(result.structuredContent).toMatchObject({
+        timezones: [
+          {
+            current_offset_hours,
+            standard_offset_hours,
+            standard_abbreviation,
+            dst_abbreviation,
+            dst_active: dst_abbreviation !== null,
+          },
+        ],
+      });
+      const text = expectText(result.content);
+      expect(text).toContain(standard_abbreviation);
+      if (dst_abbreviation) expect(text).toContain(dst_abbreviation);
+    },
+  );
+
+  it.each([
+    ['US', 29],
+    ['CA', 23],
+    ['RU', 26],
+  ] as const)('lists every zone for %s', async (query, count) => {
+    const result = await runToolContract(refTimezoneLookup, {
+      query,
+      by: 'country',
+      at: '2027-01-01',
+    });
+    const records = refTimezoneLookup.output!.parse(result.structuredContent).timezones;
+    expect(records).toHaveLength(count);
+    for (const record of records) {
+      expect(record.countries).toEqual([query]);
+      expect(expectText(result.content)).toContain(record.iana_id);
+    }
+  });
+
+  it.each([
+    ['2027-03-14T09:59:59.999Z', 'next_transition'],
+    ['2027-03-14T10:00:00Z', 'previous_transition'],
+  ])('locates the Los Angeles offset boundary at %s', async (at, key) => {
+    const change = {
+      at: '2027-03-14T10:00:00Z',
+      local_before: '2027-03-14T02:00:00',
+      local_after: '2027-03-14T03:00:00',
+      offset_before: '-08:00',
+      offset_after: '-07:00',
+      dst_after: true,
+    };
+    const result = await runToolContract(refTimezoneLookup, { query: 'Los Angeles', at });
+    expect(result.structuredContent).toMatchObject({ timezones: [{ [key]: change }] });
+    for (const value of Object.values(change))
+      expect(expectText(result.content)).toContain(String(value));
+  });
+
+  it.each([
+    ['PST', ['America/Los_Angeles', 'America/Tijuana', 'Asia/Manila']],
+    ['IST', ['Asia/Jerusalem', 'Asia/Kolkata', 'Europe/Dublin']],
+    ['JST', ['Asia/Tokyo']],
+  ] as const)(
+    'suggests year-specific IANA IDs for %s without guessing',
+    async (query, candidates) => {
+      const result = await runToolContract(refTimezoneLookup, { query, at: '2027-01-01' });
+      expect(result.structuredContent).toMatchObject({
+        error: { data: { reason: 'no_match', candidates } },
+      });
+      for (const id of candidates) expect(expectText(result.content)).toContain(id);
+    },
+  );
+
+  it.each([
+    ['Washington DC', 'America/New_York'],
+    ['Washington, D.C.', 'America/New_York'],
+    ['NYC', 'America/New_York'],
+    ['America/New York', 'America/New_York'],
+    ['Bombay', 'Asia/Kolkata'],
+  ])('recognizes %s', async (query, iana_id) => {
+    const result = await runToolContract(refTimezoneLookup, { query });
+    expect(result.structuredContent).toMatchObject({ timezones: [{ iana_id }] });
+    expect(expectText(result.content)).toContain(iana_id);
+  });
   it('labels the daylight and standard offsets independently of hemisphere', async () => {
     const zone = 'Australia/Melbourne';
     const january = '2026-01-15T12:00:00Z';
     const july = '2026-07-15T12:00:00Z';
-    const localName = (at: string) =>
-      new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'short' })
-        .formatToParts(new Date(at))
-        .find((part) => part.type === 'timeZoneName')?.value;
-    const summer = localName(january);
-    const winter = localName(july);
+    const summer = 'AEDT';
+    const winter = 'AEST';
     expect(summer).toBeTruthy();
     expect(winter).toBeTruthy();
     expect(summer).not.toBe(winter);
@@ -276,6 +428,8 @@ describe('refTimezoneLookup', () => {
           standard_offset_hours: -5,
           dst_active: true,
           dst_abbreviation: 'EDT',
+          previous_transition: null,
+          next_transition: null,
           standard_abbreviation: 'EST',
           major_cities: ['New York', 'Boston', 'Baltimore', 'Miami', 'Atlanta', 'Philadelphia'],
           countries: ['US'],
@@ -309,6 +463,8 @@ describe('refTimezoneLookup', () => {
           dst_abbreviation: null,
           standard_abbreviation: 'EST',
           major_cities: ['New York'],
+          previous_transition: null,
+          next_transition: null,
           countries: ['US'],
         },
         {
@@ -319,6 +475,8 @@ describe('refTimezoneLookup', () => {
           dst_abbreviation: null,
           standard_abbreviation: 'CST',
           major_cities: ['Chicago'],
+          previous_transition: null,
+          next_transition: null,
           countries: ['US'],
         },
       ],
@@ -536,10 +694,16 @@ describe('TimezoneService.conversionCandidates — accented tzdb cities typed wi
 describe('TimezoneService.conversionCandidates — cost on long unmatched text', () => {
   it.each([
     ['a digit run', (n: number) => '1'.repeat(n)],
+    ['an IANA path with a long separator run', (n: number) => `America/${' '.repeat(n)}x\n`],
+    ['a malformed fixed offset', (n: number) => `+${'0'.repeat(n)}\nx`],
     ['one long line ending in a break', (n: number) => `${'x'.repeat(n)}\ny`],
     ['line breaks throughout', (n: number) => `x${'  \r\n'.repeat(n / 4)}`],
     ['precomposed accented letters', (n: number) => 'é'.repeat(n)],
     ['combining marks', (n: number) => `e${String.fromCodePoint(0x301).repeat(n)}`],
+    [
+      'mixed combining marks',
+      (n: number) => `e${String.fromCodePoint(0x301, 0x327).repeat(n / 2)}`,
+    ],
     ['separators and punctuation', (n: number) => `${"_- .'".repeat(n / 5)}a`],
   ])(
     'grows linearly over %s',
@@ -555,8 +719,6 @@ describe('TimezoneService.conversionCandidates — cost on long unmatched text',
 
 describe('refTimezoneLookup — strict ISO 8601 UTC-default at parsing (#65)', () => {
   it('evaluates offset-free, date-only, explicit-offset, and year-boundary at identically across TZ', async () => {
-    const repoRoot = resolve(import.meta.dirname, '../..');
-    const isBun = 'bun' in process.versions;
     const cases = [
       { query: 'America/New_York', at: '2026-03-08T03:00:00' },
       { query: 'America/New_York', at: '2026-03-08' },
@@ -581,29 +743,6 @@ describe('refTimezoneLookup — strict ISO 8601 UTC-default at parsing (#65)', (
     };
 
     const runWithTz = async (tz: string): Promise<TzProbeResult> => {
-      if (isBun) {
-        const probeCode = `
-          import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
-          import { refTimezoneLookup } from './src/mcp-server/tools/definitions/ref-timezone-lookup.tool.ts';
-          import { initTimezoneService } from './src/services/timezone/timezone-service.ts';
-          initTimezoneService();
-          const tzOffset = new Date(2026, 0, 1).getTimezoneOffset();
-          const cases = ${JSON.stringify(cases)};
-          const results = [];
-          for (const args of cases) {
-            const res = await runToolContract(refTimezoneLookup, args);
-            results.push(res.structuredContent);
-          }
-          console.log(JSON.stringify({ tzOffset, results }));
-        `;
-        const out = execFileSync(process.execPath, ['-e', probeCode], {
-          cwd: repoRoot,
-          env: { ...process.env, TZ: tz },
-          encoding: 'utf8',
-        });
-        return JSON.parse(out.trim()) as TzProbeResult;
-      }
-
       const prevTz = process.env['TZ'];
       process.env['TZ'] = tz;
       try {

@@ -19,6 +19,7 @@ import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
 import { gzipSync, inflateRawSync } from 'node:zlib';
 import { countries } from 'countries-list';
+import { zoneIds } from '../src/services/timezone/timezone-rules.js';
 
 const MIN_POPULATION = 100_000;
 const SOURCE_URL = 'https://download.geonames.org/export/dump/cities15000.zip';
@@ -45,6 +46,7 @@ const VERIFIED_EXONYMS: ReadonlyMap<string, readonly string[]> = new Map([
   ['498817', ['St. Petersburg']],
   ['620127', ['Vitebsk']],
   ['1205733', ['Chittagong']],
+  ['1275339', ['Bombay']],
   ['1277333', ['Bangalore']],
   ['2510911', ['Seville']],
   ['2542997', ['Marrakech']],
@@ -52,6 +54,8 @@ const VERIFIED_EXONYMS: ReadonlyMap<string, readonly string[]> = new Map([
   ['2886242', ['Cologne']],
   ['2910831', ['Hanover']],
   ['2925533', ['Frankfurt']],
+  ['4140963', ['Washington DC']],
+  ['5128581', ['NYC']],
   ['6325494', ['Quebec City']],
 ]);
 
@@ -157,16 +161,6 @@ function isIsoCountryCode(text: string): boolean {
   return trimmed.length === 2 && Object.hasOwn(countries, trimmed.toUpperCase());
 }
 
-function assertValidIntlZone(tz: string): void {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
-  } catch (error) {
-    throw new Error(`GeoNames timezone "${tz}" is not accepted by Intl.DateTimeFormat.`, {
-      cause: error,
-    });
-  }
-}
-
 function assertSafeField(value: string, label: string): void {
   if (/[|;\r\n"\\]/.test(value)) {
     throw new Error(`${label} "${value}" contains a forbidden delimiter or quote character.`);
@@ -210,7 +204,8 @@ function parseCities(text: string): {
     sourceCount++;
 
     if (!validatedZones.has(timezone)) {
-      assertValidIntlZone(timezone);
+      if (!zoneIds.includes(timezone))
+        throw new Error(`Missing GeoNames timezone "${timezone}" in bundled rules.`);
       validatedZones.add(timezone);
     }
 

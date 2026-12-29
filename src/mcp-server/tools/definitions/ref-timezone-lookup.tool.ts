@@ -5,8 +5,10 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { timezoneRecovery } from '@/services/timezone/timezone-resolver.js';
+import { abbreviationRecovery, timezoneRecovery } from '@/services/timezone/timezone-resolver.js';
+import { transitionFields } from '@/services/timezone/timezone-schema.js';
 import { DATASET_VERSION, getTimezoneService } from '@/services/timezone/timezone-service.js';
+import type { TimezoneTransition } from '@/services/timezone/types.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
 
 const ISO_AT_RE =
@@ -59,6 +61,7 @@ function parseIsoAt(raw: string): Date | undefined {
 }
 
 const TimezoneRecordSchema = z.object({
+  ...transitionFields,
   iana_id: z.string().describe('IANA timezone identifier (e.g., "America/New_York").'),
   current_offset_hours: z
     .number()
@@ -82,7 +85,7 @@ const TimezoneRecordSchema = z.object({
 export const refTimezoneLookup = tool('ref_timezone_lookup', {
   title: 'Timezone Lookup',
   description:
-    'Get timezone offset, DST status, and major cities by IANA ID, ISO alpha-2 country code, or complete city or IANA location name. Returns all matching zones for a country code or an ambiguous city name. "Tokyo" resolves to "Asia/Tokyo", "New York" resolves to "America/New_York".',
+    'Get offsets, DST status, previous and next clock changes, and major cities by IANA ID, ISO alpha-2 country code, or complete city or IANA location name. Returns all matching zones for a country code or ambiguous city. "Tokyo" resolves to "Asia/Tokyo", "New York" to "America/New_York". Non-IANA abbreviations can return suggested IDs for the requested year.',
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
@@ -116,7 +119,7 @@ export const refTimezoneLookup = tool('ref_timezone_lookup', {
       .describe('ISO 8601 UTC datetime at which timezone state was evaluated.'),
     dataset_version: z
       .string()
-      .describe('Runtime timezone database and bundled @vvo/tzdb dataset version.'),
+      .describe('Bundled IANA timezone rules and @vvo/tzdb metadata versions.'),
   }),
 
   errors: [
@@ -158,9 +161,20 @@ export const refTimezoneLookup = tool('ref_timezone_lookup', {
       );
     }
     const service = getTimezoneService();
+    atDate ??= new Date();
     const timezones = service.lookup(input.query, input.by, atDate, ctx);
     if (!timezones) {
       const hint = timezoneRecovery(input.query, service, input.by);
+      const suggestions =
+        !hint && input.by !== 'country'
+          ? abbreviationRecovery(input.query, atDate.getUTCFullYear())
+          : undefined;
+      if (suggestions)
+        throw ctx.fail(
+          'no_match',
+          `Multiple locations can share an abbreviation. "${escapeCallerText(input.query)}" was used in ${atDate.getUTCFullYear()}.`,
+          suggestions,
+        );
       const message = `No timezone matched "${escapeCallerText(input.query)}".`;
       throw ctx.fail(
         'no_match',
@@ -172,7 +186,7 @@ export const refTimezoneLookup = tool('ref_timezone_lookup', {
     }
     return {
       timezones,
-      evaluated_at: (atDate ?? new Date()).toISOString(),
+      evaluated_at: atDate.toISOString(),
       dataset_version: DATASET_VERSION,
     };
   },
@@ -196,8 +210,15 @@ export const refTimezoneLookup = tool('ref_timezone_lookup', {
       lines.push(`**Standard abbreviation:** ${tz.standard_abbreviation ?? 'N/A'}`);
       if (tz.major_cities.length > 0) lines.push(`**Major cities:** ${tz.major_cities.join(', ')}`);
       if (tz.countries.length > 0) lines.push(`**Countries:** ${tz.countries.join(', ')}`);
+      lines.push(renderTransition('Previous', tz.previous_transition));
+      lines.push(renderTransition('Next', tz.next_transition));
       lines.push('');
     }
     return [{ type: 'text', text: lines.join('\n') }];
   },
 });
+
+function renderTransition(label: string, change: TimezoneTransition | null) {
+  if (!change) return `**${label} transition:** none`;
+  return `**${label} transition:** ${change.at} · ${change.local_before} (${change.offset_before}) → ${change.local_after} (${change.offset_after}) · DST after: ${change.dst_after}`;
+}

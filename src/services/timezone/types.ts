@@ -3,14 +3,25 @@
  * @module services/timezone/types
  */
 
+/** The same boundary instant expressed with its outgoing and incoming offsets. */
+export interface TimezoneTransition {
+  at: string;
+  dst_after: boolean;
+  local_after: string;
+  local_before: string;
+  offset_after: string;
+  offset_before: string;
+}
+
 export interface TimezoneRecord {
-  alternate_names: string[];
   countries: string[];
   current_offset_hours: number;
   dst_abbreviation: string | null;
   dst_active: boolean;
   iana_id: string;
   major_cities: string[];
+  next_transition: TimezoneTransition | null;
+  previous_transition: TimezoneTransition | null;
   standard_abbreviation: string | null;
   standard_offset_hours: number;
 }
@@ -46,6 +57,7 @@ export interface RepeatedOccurrenceDetails {
 export interface ConversionOutcome {
   repeated?: RepeatedOccurrenceDetails;
   result: ConversionResult;
+  utcMs: number;
 }
 
 export interface TimezoneCandidate {

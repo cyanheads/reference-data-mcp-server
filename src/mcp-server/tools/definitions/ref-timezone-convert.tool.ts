@@ -6,15 +6,55 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
-import { timezoneRecovery } from '@/services/timezone/timezone-resolver.js';
-import { DATASET_VERSION, getTimezoneService } from '@/services/timezone/timezone-service.js';
+import {
+  abbreviationRecovery,
+  candidateRecovery,
+  timezoneRecovery,
+} from '@/services/timezone/timezone-resolver.js';
+import {
+  DATASET_VERSION,
+  getTimezoneService,
+  projectInstant,
+} from '@/services/timezone/timezone-service.js';
 import type { AmbiguousOccurrence } from '@/services/timezone/types.js';
-import { escapeCallerText } from '@/services/unicode/display-escape.js';
+import { escapeCallerText, quoteCallerFilter } from '@/services/unicode/display-escape.js';
+
+const target = z.object({
+  datetime: z.string().describe('Equivalent local datetime in the target timezone.'),
+  tz: z.string().describe('Resolved target ID or signed offset.'),
+  offset: z
+    .string()
+    .describe('UTC offset at the converted moment, including historical seconds when needed.'),
+});
+const queryField = z.string().describe('Original entry in more_to_tz.');
+const unresolvedTarget = z.object({
+  query: queryField,
+  index: z.number().int().describe('Zero-based index in more_to_tz.'),
+  reason: z
+    .enum(['over_limit', 'ambiguous', 'abbreviation', 'unrecognized'])
+    .describe('Why this target could not be converted.'),
+  candidates: z
+    .array(z.string())
+    .optional()
+    .describe('Candidate IANA IDs for an ambiguous location or abbreviation.'),
+  candidate_details: z
+    .array(
+      z
+        .object({
+          iana_id: z.string().describe('Candidate timezone ID.'),
+          countries: z.array(z.string()).describe('ISO alpha-2 countries where listed.'),
+        })
+        .describe('One candidate ID and its country codes.'),
+    )
+    .optional()
+    .describe('Candidate IDs with country labels.'),
+  hint: z.string().describe('How to retry this target.'),
+});
 
 export const refTimezoneConvert = tool('ref_timezone_convert', {
   title: 'Timezone Conversion',
   description:
-    'Convert a local datetime from one timezone to another. Takes a local time string (no UTC offset, e.g., "2026-05-24T15:30:00") interpreted as local time in the source timezone, returns the equivalent local time in the target timezone. Shows both UTC offsets so DST transitions are visible. For local times repeated during DST fall-back, defaults to the "earlier" occurrence and emits a notice naming both instants; pass occurrence: "later" to select the second instant. Accepts full IANA IDs (e.g., "Asia/Tokyo") or unambiguous city names (e.g., "Tokyo").',
+    'Convert a local datetime to one or more timezones with UTC offsets. Supply IANA IDs, unambiguous city names, or signed offsets like +05:30. Repeated local times default to the earlier occurrence with a notice naming both instants. Set occurrence to later for the second. An invalid source or primary target fails the call. Additional targets that cannot be converted appear in unresolved.',
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
@@ -37,11 +77,17 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
       .describe(
         'Target IANA timezone ID or unambiguous city name (e.g., "America/New_York" or "New York").',
       ),
+    more_to_tz: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'Up to 100 additional targets, in order. Entries past 100 are reported in unresolved.',
+      ),
     occurrence: z
       .enum(['earlier', 'later'])
       .default('earlier')
       .describe(
-        'Instant to use when datetime repeats during DST fall-back ("earlier" or "later"). Ignored for non-repeated times.',
+        'Instant to use when datetime repeats because clocks moved back ("earlier" or "later"). Ignored for non-repeated times.',
       ),
   }),
 
@@ -66,19 +112,25 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
         offset: z.string().describe('UTC offset at the source datetime (e.g., "+09:00").'),
       })
       .describe('Source datetime details.'),
-    target: z
-      .object({
-        datetime: z.string().describe('Equivalent local datetime in the target timezone.'),
-        tz: z.string().describe('Resolved target IANA timezone ID.'),
-        offset: z.string().describe('UTC offset in the target timezone at the converted moment.'),
-      })
-      .describe('Target datetime details.'),
+    target: target.describe('Target datetime details.'),
+    more_targets: z
+      .array(
+        target
+          .extend({ query: queryField })
+          .describe('A converted additional target with its original query.'),
+      )
+      .optional()
+      .describe('Converted additional targets, in input order including duplicates.'),
+    unresolved: z
+      .array(unresolvedTarget.describe('One unresolved target and retry guidance.'))
+      .optional()
+      .describe('Failed additional targets and entries past the limit.'),
     utc_equivalent: z
       .string()
       .describe('The UTC equivalent of the input datetime (ISO 8601 with Z suffix).'),
     dataset_version: z
       .string()
-      .describe('Runtime timezone database and bundled @vvo/tzdb dataset version.'),
+      .describe('Bundled IANA timezone rules and @vvo/tzdb metadata versions.'),
   }),
 
   enrichment: {
@@ -86,7 +138,7 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
       .string()
       .optional()
       .describe(
-        'Present only when datetime repeats during a DST fall-back transition. Names the selected occurrence, both valid offsets and UTC instants, and how to select the other occurrence.',
+        'Present only when datetime repeats because clocks moved back, usually at the end of DST. Names the selected occurrence, both valid offsets and UTC instants, and how to select the other occurrence.',
       ),
   },
 
@@ -118,32 +170,28 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
     // Datetime *format* is enforced by the input schema's regex. The handler validates
     // semantic convertibility: timezones first, then calendar range + DST-gap.
     const svc = getTimezoneService();
-    const resolveOperand = (query: string, side: 'source' | 'target'): string => {
+    const year = Number(input.datetime.slice(0, 4));
+    const resolve = (query: string) => {
       const details = svc.conversionCandidateDetails(query);
-      const [first] = details;
-      if (details.length > 1) {
-        const candidates = details.map((d) => d.iana_id);
-        const labeled = details.map((d) =>
-          d.countries.length > 0 ? `${d.iana_id} (${d.countries.join('/')})` : d.iana_id,
-        );
-        throw ctx.fail(
-          'invalid_timezone',
-          `Ambiguous ${side} timezone "${escapeCallerText(query)}".`,
-          {
-            candidates,
-            candidate_details: details,
-            recovery: { hint: `Use an exact IANA ID from: ${labeled.join(', ')}.` },
-          },
-        );
-      }
-      if (first !== undefined) return first.iana_id;
+      if (details.length > 1)
+        return { reason: 'ambiguous', data: candidateRecovery(details) } as const;
+      if (details[0]) return { id: details[0].iana_id } as const;
       const hint = timezoneRecovery(query, svc);
-      const message = `Unrecognized ${side} timezone "${escapeCallerText(query)}".`;
-      throw ctx.fail(
-        'invalid_timezone',
-        hint ? message : `${message} Use ref_timezone_lookup to find the correct IANA ID.`,
-        hint ? { recovery: { hint } } : undefined,
-      );
+      const suggestions = !hint && abbreviationRecovery(query, year);
+      if (suggestions) return { reason: 'abbreviation', data: suggestions } as const;
+      return {
+        reason: 'unrecognized',
+        data: {
+          recovery: { hint: hint ?? 'Use ref_timezone_lookup to find the correct IANA ID.' },
+        },
+      } as const;
+    };
+    const resolveOperand = (query: string, side: 'source' | 'target') => {
+      const resolution = resolve(query);
+      if (resolution.id !== undefined) return resolution.id;
+      const label = resolution.reason === 'ambiguous' ? 'Ambiguous' : 'Unrecognized';
+      const message = `${label} ${side} timezone "${escapeCallerText(query)}".`;
+      throw ctx.fail('invalid_timezone', message, resolution.data);
     };
     const resolvedFrom = resolveOperand(input.from_tz, 'source');
     const resolvedTo = resolveOperand(input.to_tz, 'target');
@@ -153,7 +201,7 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
     if (dtIssue) {
       throw ctx.fail('invalid_datetime', dtIssue.message, { recovery: { hint: dtIssue.hint } });
     }
-    const { result, repeated } = svc.convert(
+    const { result, repeated, utcMs } = svc.convert(
       input.datetime,
       resolvedFrom,
       resolvedTo,
@@ -163,10 +211,42 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
     if (repeated) {
       const other: AmbiguousOccurrence = repeated.selected === 'earlier' ? 'later' : 'earlier';
       ctx.enrich.notice(
-        `Repeated local time during DST fall-back in ${resolvedFrom}: used ${repeated.selected} occurrence (earlier: UTC${repeated.earlier.offset} / ${repeated.earlier.utc_equivalent}; later: UTC${repeated.later.offset} / ${repeated.later.utc_equivalent}). Pass occurrence: "${other}" to select the ${other} instant.`,
+        `Repeated local time after clocks moved back in ${resolvedFrom}: used ${repeated.selected} occurrence (earlier: UTC${repeated.earlier.offset} / ${repeated.earlier.utc_equivalent}; later: UTC${repeated.later.offset} / ${repeated.later.utc_equivalent}). Pass occurrence: "${other}" to select the ${other} instant.`,
       );
     }
-    return { ...result, dataset_version: DATASET_VERSION };
+    const primary = { ...result, dataset_version: DATASET_VERSION };
+    if (!input.more_to_tz) return primary;
+    const more_targets = [];
+    const unresolved: z.infer<typeof unresolvedTarget>[] = [];
+    for (const [index, query] of input.more_to_tz.entries()) {
+      if (index >= 100) {
+        unresolved.push({
+          index,
+          query,
+          reason: 'over_limit',
+          hint: 'Send this target in another call with at most 100 additional targets.',
+        });
+        continue;
+      }
+      const resolution = resolve(query);
+      if (resolution.id !== undefined) {
+        more_targets.push({ query, ...projectInstant(resolution.id, utcMs) });
+      } else {
+        const { reason, data } = resolution;
+        const { recovery, ...details } = data;
+        unresolved.push({
+          index,
+          query,
+          reason,
+          ...details,
+          hint:
+            reason === 'unrecognized'
+              ? recovery.hint
+              : 'Retry with an exact IANA ID from the candidates.',
+        });
+      }
+    }
+    return { ...primary, more_targets, unresolved };
   },
 
   format: (result) => {
@@ -176,6 +256,21 @@ export const refTimezoneConvert = tool('ref_timezone_convert', {
       `**UTC equivalent:** ${result.utc_equivalent}`,
       `**Dataset:** ${result.dataset_version}`,
     ];
+    for (const extra of result.more_targets ?? []) {
+      lines.push(
+        `**Target ${escapeMarkdownInline(quoteCallerFilter(extra.query))}:** ${extra.datetime} (${extra.tz}, UTC${extra.offset})`,
+      );
+    }
+    for (const failure of result.unresolved ?? []) {
+      lines.push(
+        `**Unresolved [${failure.index}]** ${escapeMarkdownInline(quoteCallerFilter(failure.query))} (${failure.reason}): ${failure.hint}`,
+      );
+      const labels = new Map(failure.candidates?.map((id) => [id, id]));
+      for (const { iana_id, countries } of failure.candidate_details ?? []) {
+        labels.set(iana_id, countries.length ? `${iana_id} (${countries.join('/')})` : iana_id);
+      }
+      if (labels.size) lines.push(`**Candidates:** ${[...labels.values()].join(', ')}`);
+    }
     return [{ type: 'text', text: lines.join('\n') }];
   },
 });

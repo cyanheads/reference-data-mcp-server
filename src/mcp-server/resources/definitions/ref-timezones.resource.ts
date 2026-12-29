@@ -5,6 +5,7 @@
 
 import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { transitionFields } from '@/services/timezone/timezone-schema.js';
 import { DATASET_VERSION, getTimezoneService } from '@/services/timezone/timezone-service.js';
 import { escapeCallerText } from '@/services/unicode/display-escape.js';
 
@@ -91,7 +92,7 @@ export const refTimezonesNestedSlashCatchResource = resource(
 export const refTimezonesResource = resource('ref://timezones/{iana_id}', {
   name: 'ref-timezone',
   description:
-    'Timezone info by IANA ID (URL-encode slashes as %2F, e.g., ref://timezones/America%2FNew_York). Returns current offset, standard offset, DST status, major cities, and country codes.',
+    'Timezone info by exact IANA ID (URL-encode slashes as %2F, e.g., ref://timezones/America%2FNew_York). Returns current and standard offsets, DST status, previous and next offset changes, major cities, and zone.tab country codes.',
   mimeType: 'application/json',
   cacheHint: { ttlMs: 60_000, cacheScope: 'public' },
 
@@ -104,6 +105,7 @@ export const refTimezonesResource = resource('ref://timezones/{iana_id}', {
   }),
 
   output: z.object({
+    ...transitionFields,
     iana_id: z.string().describe('IANA timezone identifier.'),
     current_offset_hours: z
       .number()
@@ -119,7 +121,7 @@ export const refTimezonesResource = resource('ref://timezones/{iana_id}', {
     evaluated_at: z.string().describe('ISO 8601 UTC datetime at which the offset was evaluated.'),
     dataset_version: z
       .string()
-      .describe('Runtime timezone database and bundled @vvo/tzdb dataset version.'),
+      .describe('Bundled IANA timezone rules and @vvo/tzdb metadata versions.'),
   }),
 
   errors: [
@@ -137,7 +139,8 @@ export const refTimezonesResource = resource('ref://timezones/{iana_id}', {
   handler(params, ctx) {
     const ianaId = params.iana_id;
 
-    const record = getTimezoneService().readNamedZone(ianaId);
+    const at = new Date();
+    const record = getTimezoneService().readNamedZone(ianaId, at);
     if (!record) {
       throw ctx.fail(
         'invalid_timezone',
@@ -147,7 +150,7 @@ export const refTimezonesResource = resource('ref://timezones/{iana_id}', {
     }
     return {
       ...record,
-      evaluated_at: new Date().toISOString(),
+      evaluated_at: at.toISOString(),
       dataset_version: DATASET_VERSION,
     };
   },

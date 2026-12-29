@@ -3,7 +3,7 @@
  * @module services/timezone/timezone-resolver
  */
 
-import type { getTimeZones } from '@vvo/tzdb';
+import type { RawTimeZone } from '@vvo/tzdb';
 import { countries } from 'countries-list';
 import {
   GEONAMES_CITIES,
@@ -11,14 +11,17 @@ import {
   GEONAMES_EXONYMS,
   GEONAMES_ZONES,
 } from '../../data/geonames-cities.js';
+import { safeNormalize } from '../unicode/safe-normalize.js';
+import { abbreviationZones, fixedOffsetSeconds, zoneCountries, zoneIds } from './timezone-rules.js';
 import type { TimezoneService } from './timezone-service.js';
 import type { TimezoneCandidate } from './types.js';
 
 const UTC_ALIASES = new Set(['utc', 'gmt', 'etc/utc', 'etc/gmt']);
 const SIGNED_SHORTHAND = /^(?:gmt|utc)\s*[+-]\s*\d/i;
 
+/** Drops written marks first, then the marks inside precomposed letters. */
 function stripMarks(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '');
+  return text.replace(/\p{M}/gu, '').normalize('NFD').replace(/\p{M}/gu, '');
 }
 
 function foldLocation(text: string): string {
@@ -102,12 +105,21 @@ export class TimezoneResolver {
   private readonly geoExact = new Map<string, Map<string, Set<string>>>();
   private readonly geoFolded = new Map<string, Map<string, Set<string>>>();
 
-  constructor(rows: ReturnType<typeof getTimeZones>) {
-    const runtimeIds = Intl.supportedValuesOf('timeZone');
-    for (const id of runtimeIds) {
+  constructor(rows: RawTimeZone[]) {
+    // Preserve established location spellings where CLDR still names a backward link.
+    const legacyLocations = new Set(
+      'Africa/Asmera America/Buenos_Aires America/Catamarca America/Coral_Harbour America/Cordoba America/Godthab America/Indianapolis America/Jujuy America/Louisville America/Mendoza Asia/Calcutta Asia/Katmandu Asia/Rangoon Asia/Saigon Atlantic/Faeroe Europe/Kiev Pacific/Enderbury Pacific/Ponape Pacific/Truk'.split(
+        ' ',
+      ),
+    );
+    for (const id of zoneIds) {
+      if (!zoneCountries(id).length && !legacyLocations.has(id)) continue;
       this.ids.set(id.toLowerCase(), id);
       const segment = locationSegment(id);
-      if (segment) addCandidate(this.segments, segment, id);
+      if (segment) {
+        if (legacyLocations.has(id)) this.segments.set(segment, new Set([id]));
+        else if (!this.segments.has(segment)) addCandidate(this.segments, segment, id);
+      }
     }
     for (const { name, group } of rows) {
       const key = name.toLowerCase();
@@ -126,7 +138,11 @@ export class TimezoneResolver {
       for (const id of group) {
         const segment = locationSegment(id);
         if (segment)
-          addCandidate(this.ids.has(id.toLowerCase()) ? members : links, foldLocation(segment), id);
+          addCandidate(
+            this.segments.get(segment)?.has(id) ? members : links,
+            foldLocation(segment),
+            id,
+          );
       }
       const segment = locationSegment(name);
       const primary = segment && foldLocation(segment);
@@ -135,7 +151,7 @@ export class TimezoneResolver {
         const folded = foldLocation(exact);
         const candidates = members.get(folded) ?? links.get(folded);
         const member = candidates?.size === 1 ? candidates.values().next().value : undefined;
-        const id = folded !== primary && member ? (this.exactId(member) ?? name) : name;
+        const id = folded !== primary && member ? member : name;
         if (!isIsoCountryCode(exact)) addCandidate(this.cities, exact, id);
         const unaccented = stripMarks(exact);
         if (!isIsoCountryCode(unaccented)) addCandidate(this.unaccentedCities, unaccented, id);
@@ -170,21 +186,11 @@ export class TimezoneResolver {
     return UTC_ALIASES.has(lower) ? 'UTC' : this.ids.get(lower);
   }
 
-  private runtimeId(query: string, allowOffset: boolean): string | undefined {
-    if (SIGNED_SHORTHAND.test(query) || (!allowOffset && !/^[a-z]/i.test(query))) return undefined;
-    // Intl's enumeration omits valid links and, on some runtimes, named fixed-offset zones.
-    try {
-      new Intl.DateTimeFormat('en-US', { timeZone: query });
-      return query;
-    } catch (error) {
-      if (!(error instanceof RangeError)) throw error;
-      return undefined;
-    }
-  }
+  private readonly named = new Map(zoneIds.map((id) => [id.toLowerCase(), id]));
 
   /** Resolves exact named IDs for resource reads. Numeric offsets are conversion-only. */
   exactId(query: string): string | undefined {
-    return this.cataloguedId(query.toLowerCase()) ?? this.runtimeId(query, false);
+    return this.cataloguedId(query.toLowerCase()) ?? this.named.get(query.toLowerCase());
   }
 
   /** Returns distinct candidates with optional GeoNames country codes at the strongest match tier. */
@@ -192,10 +198,12 @@ export class TimezoneResolver {
     const trimmed = query.trim();
     if (!trimmed) return [];
     const lower = trimmed.toLowerCase();
-    const exact = this.cataloguedId(lower);
+    const exact = lower.includes('/')
+      ? this.exactId(lower.replace(/ +/g, '_'))
+      : this.cataloguedId(lower);
     if (exact) return [{ iana_id: exact, countries: [] }];
 
-    const normalized = lower.normalize('NFC');
+    const normalized = safeNormalize(lower, 'NFC');
     const cities = this.cities.get(normalized) ?? this.unaccentedCities.get(stripMarks(normalized));
     if (cities) return [...cities].sort().map((iana_id) => ({ iana_id, countries: [] }));
     const segment = this.segments.get(lower);
@@ -205,7 +213,7 @@ export class TimezoneResolver {
     if (location?.size === 1) return [...location].map((iana_id) => ({ iana_id, countries: [] }));
 
     // A GeoNames city alone cannot disambiguate a country name (e.g. Armenia).
-    const foldedCity = foldCity(normalized);
+    const foldedCity = foldCity(normalized).replace(/^washington, dc$/, 'washington dc');
     const geo = this.geoExact.get(normalized) ?? this.geoFolded.get(foldedCity);
     if (geo && !COUNTRY_CODES_BY_NAME.has(foldedCity)) {
       return [...geo.entries()]
@@ -215,7 +223,9 @@ export class TimezoneResolver {
 
     // Standalone legacy links can share a place name, e.g. Kwajalein. Keep exact place
     // matches ahead of aliases that the existing catalog did not recognize as IDs.
-    const id = this.runtimeId(trimmed, allowOffset);
+    const id =
+      this.named.get(lower) ??
+      (allowOffset && fixedOffsetSeconds(trimmed) !== undefined ? trimmed : undefined);
     return id ? [{ iana_id: id, countries: [] }] : [];
   }
 
@@ -223,4 +233,24 @@ export class TimezoneResolver {
   candidates(query: string, allowOffset = false): string[] {
     return this.resolveCandidates(query, allowOffset).map((c) => c.iana_id);
   }
+}
+
+/** Return retry data with every candidate available in the plain text hint. */
+export function candidateRecovery(details: TimezoneCandidate[]) {
+  const labeled = details.map((d) =>
+    d.countries.length ? `${d.iana_id} (${d.countries.join('/')})` : d.iana_id,
+  );
+  return {
+    candidates: details.map((d) => d.iana_id),
+    candidate_details: details,
+    recovery: { hint: `Use an exact IANA ID from: ${labeled.join(', ')}.` },
+  };
+}
+
+/** Abbreviations are suggestions only, even when a single zone used one. */
+export function abbreviationRecovery(query: string, year: number) {
+  const ids = abbreviationZones(query, year);
+  return ids.length
+    ? candidateRecovery(ids.map((iana_id) => ({ iana_id, countries: zoneCountries(iana_id) })))
+    : undefined;
 }

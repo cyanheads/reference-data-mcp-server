@@ -22,6 +22,140 @@ beforeAll(() => {
 });
 
 describe('refTimezoneConvert', () => {
+  it('keeps omitted, empty and over-limit target arrays distinct', async () => {
+    const base = { datetime: '2027-01-12T09:00:00', from_tz: 'UTC', to_tz: 'Berlin' };
+    const single = await runToolContract(refTimezoneConvert, base);
+    expect(single.structuredContent).not.toHaveProperty('more_targets');
+    expect(single.structuredContent).not.toHaveProperty('unresolved');
+    const empty = await runToolContract(refTimezoneConvert, { ...base, more_to_tz: [] });
+    expect(empty.structuredContent).toMatchObject({ more_targets: [], unresolved: [] });
+    const result = await runToolContract(refTimezoneConvert, {
+      ...base,
+      more_to_tz: [...Array<string>(100).fill('NYC'), 'JST', 'Tokyo'],
+    });
+    const output = refTimezoneConvert.output!.parse(result.structuredContent);
+    expect(output.more_targets).toHaveLength(100);
+    expect(output.unresolved).toMatchObject([
+      { query: 'JST', index: 100, reason: 'over_limit' },
+      { query: 'Tokyo', index: 101, reason: 'over_limit' },
+    ]);
+    const text = expectText(result.content);
+    expect(text.match(/2027-01-12T04:00:00/g)).toHaveLength(100);
+    for (const token of ['[100]', 'JST', '[101]', 'Tokyo', 'over_limit'])
+      expect(text).toContain(token);
+  });
+
+  it.each(['from_tz', 'to_tz'])('fails the call on a non-IANA abbreviation in %s', async (key) => {
+    const result = await runToolContract(refTimezoneConvert, {
+      datetime: '2027-01-12T09:00:00',
+      from_tz: 'UTC',
+      to_tz: 'UTC',
+      [key]: 'JST',
+      more_to_tz: ['London'],
+    });
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: {
+          reason: 'invalid_timezone',
+          candidates: ['Asia/Tokyo'],
+          candidate_details: [{ iana_id: 'Asia/Tokyo', countries: ['JP'] }],
+        },
+      },
+    });
+    expect(expectText(result.content)).toContain('Asia/Tokyo (JP)');
+  });
+
+  it.each([
+    ['Vancouver', 'UTC', '2027-01-12T16:00:00'],
+    ['Calgary', 'New York', '2027-01-12T10:00:00'],
+    ['Winnipeg', 'London', '2027-01-12T14:00:00'],
+    ['Casablanca', 'Paris', '2027-01-12T10:00:00'],
+    ['SystemV/EST5EDT', 'UTC', '2027-01-12T14:00:00'],
+    ['+03', '−0430', '2027-01-12T01:30:00'],
+    ['+23:59', '-23:59', '2027-01-10T09:02:00'],
+    ['GMT-0', 'GMT+0', '2027-01-12T09:00:00'],
+  ])('converts %s to %s under the pinned rules', async (from_tz, to_tz, target) => {
+    const result = await runToolContract(refTimezoneConvert, {
+      datetime: '2027-01-12T09:00:00',
+      from_tz,
+      to_tz,
+    });
+    expect(result.structuredContent).toMatchObject({ target: { datetime: target } });
+    expect(expectText(result.content)).toContain(target);
+  });
+
+  it('rejects a skipped civil date', async () => {
+    const result = await runToolContract(refTimezoneConvert, {
+      datetime: '2011-12-30T12:00:00',
+      from_tz: 'Pacific/Apia',
+      to_tz: 'UTC',
+    });
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_datetime' } },
+    });
+    expect(expectText(result.content)).toContain('gap');
+  });
+  it.each([
+    ['America/Havana', '2027-01-12T09:00:00', '2027-01-12T13:00:00Z'],
+    ['Cuba', '2027-01-12T09:00:00', '2027-01-12T13:00:00Z'],
+    ['UTC', '0099-01-01T01:00:00', '0099-01-01T01:00:00Z'],
+    ['America/New_York', '1850-01-01T12:00:00', '1850-01-01T16:56:02Z'],
+  ])(
+    'preserves historical and future offsets for %s at %s',
+    async (from_tz, datetime, utc_equivalent) => {
+      const result = await runToolContract(refTimezoneConvert, { from_tz, datetime, to_tz: 'UTC' });
+      expect(result.structuredContent).toMatchObject({
+        utc_equivalent,
+        target: { datetime: utc_equivalent.slice(0, -1) },
+      });
+      expect(expectText(result.content)).toContain(utc_equivalent);
+    },
+  );
+
+  it('projects a repeated instant into additional targets in order, keeping duplicate queries and failures', async () => {
+    const result = await runToolContract(refTimezoneConvert, {
+      datetime: '2027-11-07T01:30:00',
+      from_tz: 'NYC',
+      occurrence: 'later',
+      to_tz: 'UTC',
+      more_to_tz: ['Berlin', 'JST', 'Berlin', 'Kingston', 'Unknown', '-0330'],
+    });
+    const berlin = {
+      query: 'Berlin',
+      tz: 'Europe/Berlin',
+      datetime: '2027-11-07T07:30:00',
+      offset: '+01:00',
+    };
+    expect(result.structuredContent).toMatchObject({
+      utc_equivalent: '2027-11-07T06:30:00Z',
+      more_targets: [
+        berlin,
+        berlin,
+        { query: '-0330', tz: '-0330', datetime: '2027-11-07T03:00:00', offset: '-03:30' },
+      ],
+      unresolved: [
+        { query: 'JST', index: 1, reason: 'abbreviation', candidates: ['Asia/Tokyo'] },
+        {
+          query: 'Kingston',
+          index: 3,
+          reason: 'ambiguous',
+          candidates: ['America/Jamaica', 'Pacific/Norfolk'],
+        },
+        { query: 'Unknown', index: 4, reason: 'unrecognized' },
+      ],
+    });
+    const text = expectAllText(result.content);
+    expect(text.match(/2027-11-07T07:30:00/g)).toHaveLength(2);
+    for (const value of [
+      'Asia/Tokyo (JP)',
+      'America/Jamaica (JM)',
+      'Pacific/Norfolk (NF)',
+      'Unknown',
+      '2027-11-07T03:00:00',
+      '-03:30',
+    ])
+      expect(text).toContain(value);
+  });
   it.each([
     ['Asia/Yerevan', '2026-06-15T05:00:00Z'],
     ['America/Bogota', '2026-06-15T14:00:00Z'],
@@ -525,6 +659,27 @@ describe('refTimezoneConvert — DST fall-back repeated times and occurrence (#6
     },
   );
 
+  it.each([
+    // Local mean time to EST, and a move across the date line. Neither change is daylight saving.
+    ['America/New_York', '1883-11-18T12:02:00', '1883-11-18T16:58:02Z', '1883-11-18T17:02:00Z'],
+    ['Pacific/Kwajalein', '1969-09-30T12:00:00', '1969-09-30T01:00:00Z', '1969-10-01T00:00:00Z'],
+    ['America/New_York', '2026-11-01T01:30:00', '2026-11-01T05:30:00Z', '2026-11-01T06:30:00Z'],
+  ])(
+    'names a repeated time in %s at %s without calling it daylight saving',
+    async (fromTz, datetime, earlier, later) => {
+      const result = await runToolContract(refTimezoneConvert, {
+        datetime,
+        from_tz: fromTz,
+        to_tz: 'UTC',
+      });
+      const { notice } = result.structuredContent as { notice: string };
+      expect(notice).toContain('Repeated local time');
+      expect(notice).toContain(earlier);
+      expect(notice).toContain(later);
+      expect(notice).not.toMatch(/DST|daylight/i);
+    },
+  );
+
   it('escapes underscores in zone IDs so repeated-time notice round-trips literally in CommonMark', async () => {
     const result = await runToolContract(refTimezoneConvert, {
       datetime: '2026-04-05T01:45:00',
@@ -813,11 +968,12 @@ describe('refTimezoneConvert — inputAliases (#58)', () => {
     expect(expectAllText(result.content)).toContain('ISO 8601 local time without an offset');
   });
 
-  it('keeps advertised inputSchema keys unchanged', () => {
+  it('advertises the additional target list without aliases', () => {
     expect(Object.keys(refTimezoneConvert.input.shape)).toEqual([
       'datetime',
       'from_tz',
       'to_tz',
+      'more_to_tz',
       'occurrence',
     ]);
   });

@@ -20,6 +20,20 @@ beforeAll(() => {
 });
 
 describe('refTimezonesResource', () => {
+  it('uses the bundled rules and zone.tab countries at the evaluation instant', () => {
+    const ctx = createMockContext({ errors: refTimezonesResource.errors });
+    const read = (iana_id: string) =>
+      refTimezonesResource.output!.parse(
+        expectSync(refTimezonesResource.handler({ iana_id }, ctx)),
+      );
+    expect(read('America/Detroit')).toMatchObject({
+      countries: ['US'],
+      previous_transition: expect.any(Object),
+      next_transition: expect.any(Object),
+    });
+    expect(read('UTC')).toMatchObject({ previous_transition: null, next_transition: null });
+    expect(read('Asia/Tokyo')).toMatchObject({ standard_abbreviation: 'JST' });
+  });
   // Happy paths
   it('returns UTC timezone info with zero offset', () => {
     const ctx = createMockContext({ errors: refTimezonesResource.errors });
@@ -330,14 +344,22 @@ describe('timezone resources through resources/read', () => {
     expect(typeof reply.error?.data?.requestId).toBe('string');
   });
 
-  it.each(['New York', 'Seattle', '+05:00'])(
-    'only reads named IANA IDs, rejecting %s',
-    async (value) => {
-      const reply = await read(`ref://timezones/${encodeURIComponent(value)}`);
-      expect(reply.error?.code).toBe(JsonRpcErrorCode.NotFound);
-      expect(reply.error?.message).toBe(notValid(value));
-    },
-  );
+  it.each([
+    'New York',
+    'Seattle',
+    '+05:00',
+    'America/New York',
+    'NYC',
+    'PST',
+    'JST',
+    'IST',
+    'BST',
+    'CST',
+  ])('only reads named IANA IDs, rejecting %s', async (value) => {
+    const reply = await read(`ref://timezones/${encodeURIComponent(value)}`);
+    expect(reply.error?.code).toBe(JsonRpcErrorCode.NotFound);
+    expect(reply.error?.message).toBe(notValid(value));
+  });
 
   it('answers an unencoded slash with the encoded URI to retry', async () => {
     const reply = await read('ref://timezones/America/New_York');
@@ -400,7 +422,7 @@ describe('timezone resources through resources/read', () => {
     });
   });
 
-  it('keeps alias metadata empty when only Intl knows the ID', async () => {
+  it('keeps alias metadata empty for IDs outside zone.tab', async () => {
     const reply = await read('ref://timezones/US%2FEastern');
     expect(reply.error).toBeUndefined();
     expect(JSON.parse(reply.result?.contents[0]?.text ?? '')).toMatchObject({
