@@ -15,6 +15,85 @@ beforeAll(() => {
 });
 
 describe('refHttpStatus', () => {
+  it.each([
+    ['rate limit', 429, [402]],
+    ['redirect', 307, [308, 300, 301, 302, 303, 304, 305, 306]],
+    [' server_error ', 500, [501, 502, 503, 504, 505, 506, 507, 508, 510, 511]],
+  ] as const)('ranks %s by phrase, description and category', async (query, code, alternatives) => {
+    const result = await runToolContract(refHttpStatus, { query });
+    expect(result.structuredContent).toMatchObject({
+      code,
+      alternatives: alternatives.map((code) => ({ code })),
+    });
+    const text = expectText(result.content);
+    expect(text).toMatch(new RegExp(`^# ${code} `));
+    expect([...text.matchAll(/^- (\d+) /gm)].map((m) => Number(m[1]))).toEqual(alternatives);
+  });
+
+  it.each([
+    ['Request Time-out', 408],
+    ['HTTP/1.1 408 Request Time-out', 408],
+    ['414 Request-URI Too Large', 414],
+    ['HTTP/1.1 504 Gateway Time-out', 504],
+    ['gateway time out', 504],
+    ['Rate Limiting', 429],
+    ['rate limited', 429],
+    ['rate-limit exceeded', 429],
+    ['Moved Temporarily', 302],
+    ['payload_too_large', 413],
+    ['Request Entity Too Large', 413],
+    ['Request-URI Too Long', 414],
+    ['Requested Range Not Satisfiable', 416],
+    ['Unprocessable Entity', 422],
+    ['404 Not Found', 404],
+    ['HTTP 404', 404],
+    [' HTTP/1.1 404 not-found ', 404],
+    ['HTTP/2 422 Unprocessable Entity', 422],
+    ['HTTP/3 200', 200],
+    ['I’m a Teapot', 418],
+    ['HTTP/1.0 302 Moved Temporarily', 302],
+  ] as const)('recognizes %s', async (query, code) => {
+    const result = await runToolContract(refHttpStatus, { query });
+    expect(result.structuredContent).toMatchObject({ code });
+    expect(expectText(result.content)).toContain(`# ${code} `);
+  });
+
+  it.each([
+    '404 OK',
+    'HTTP/1.1 400 Not Found',
+    'HTTP/2 404.5',
+    'HTTP 499',
+    '520',
+    ' —_ ',
+    'HTTP 404 ---',
+  ])('does not reinterpret %s as a successful status lookup', async (query) => {
+    const result = await runToolContract(refHttpStatus, { query });
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'no_match', recovery: { hint: expect.any(String) } } },
+    });
+    expect(expectText(result.content)).toContain('no_match');
+  });
+
+  it.each([
+    ['104', 'temporary', 'draft-ietf-httpbis-resumable-upload-05', null, '2027-11-13'],
+    ['510', 'obsoleted', 'RFC 2774', '7', 'Historic'],
+  ] as const)(
+    'reports the registration of %s on both surfaces',
+    async (query, registry_status, rfc, rfc_section, detail) => {
+      const result = await runToolContract(refHttpStatus, { query });
+      expect(result.structuredContent).toMatchObject({
+        code: Number(query),
+        registry_status,
+        rfc,
+        rfc_section,
+        cacheable: false,
+        description: expect.stringContaining(detail),
+      });
+      const text = expectText(result.content);
+      for (const fact of [registry_status, rfc, detail]) expect(text).toContain(fact);
+    },
+  );
+
   it('looks up 404 by numeric code string', async () => {
     const ctx = createMockContext({ errors: refHttpStatus.errors });
     const input = refHttpStatus.input.parse({ query: '404' });
@@ -246,25 +325,25 @@ describe('refHttpStatus', () => {
     });
   });
 
-  it('marks only 306 and 418 as unused and all other 61 entries as assigned', () => {
+  it('distinguishes temporary and obsolete registrations from unused and assigned codes', () => {
     const unused = httpStatusCodes
       .filter((s) => s.registry_status === 'unused')
       .map((s) => s.code)
       .sort((a, b) => a - b);
     const assigned = httpStatusCodes.filter((s) => s.registry_status === 'assigned');
     expect(unused).toEqual([306, 418]);
-    expect(assigned).toHaveLength(61);
-    expect(httpStatusCodes).toHaveLength(63);
+    expect(assigned).toHaveLength(60);
+    expect(httpStatusCodes).toHaveLength(64);
   });
 
   it('exposes dataset_version on structuredContent and content (#71)', async () => {
     const result = await runToolContract(refHttpStatus, { query: '404' });
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent).toMatchObject({
-      dataset_version: 'IANA HTTP Status Code Registry (2024)',
+      dataset_version: 'IANA HTTP Status Code Registry (2026-12-08)',
     });
     expect(expectText(result.content)).toContain(
-      '**Dataset:** IANA HTTP Status Code Registry (2024)',
+      '**Dataset:** IANA HTTP Status Code Registry (2026-12-08)',
     );
   });
 });

@@ -4,7 +4,7 @@
  * @module data/http-status-codes
  */
 
-export type HttpRegistryStatus = 'assigned' | 'unused';
+export type HttpRegistryStatus = 'assigned' | 'unused' | 'temporary' | 'obsoleted';
 
 export interface HttpStatusCode {
   cacheable: boolean;
@@ -17,7 +17,7 @@ export interface HttpStatusCode {
   rfc_section: string | null;
 }
 
-export const DATASET_VERSION = 'IANA HTTP Status Code Registry (2024)';
+export const DATASET_VERSION = 'IANA HTTP Status Code Registry (2026-12-08)';
 
 export const httpStatusCodes: HttpStatusCode[] = [
   // 1xx Informational
@@ -64,6 +64,17 @@ export const httpStatusCodes: HttpStatusCode[] = [
     cacheable: false,
     rfc: 'RFC 8297',
     rfc_section: '2',
+  },
+  {
+    code: 104,
+    reason_phrase: 'Upload Resumption Supported',
+    description:
+      'The server supports resuming this upload. The temporary IANA registration expires on 2027-11-13.',
+    category: '1xx Informational',
+    registry_status: 'temporary',
+    cacheable: false,
+    rfc: 'draft-ietf-httpbis-resumable-upload-05',
+    rfc_section: null,
   },
 
   // 2xx Success
@@ -683,9 +694,10 @@ export const httpStatusCodes: HttpStatusCode[] = [
   {
     code: 510,
     reason_phrase: 'Not Extended',
-    description: 'Further extensions to the request are required for the server to fulfil it.',
+    description:
+      'Further extensions to the request were required. IANA marks this code obsolete and RFC 2774 is now Historic.',
     category: '5xx Server Error',
-    registry_status: 'assigned',
+    registry_status: 'obsoleted',
     cacheable: false,
     rfc: 'RFC 2774',
     rfc_section: '7',

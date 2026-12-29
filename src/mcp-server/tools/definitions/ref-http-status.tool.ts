@@ -20,7 +20,7 @@ const AlternativeSchema = z.object({
 export const refHttpStatus = tool('ref_http_status', {
   title: 'HTTP Status Code Lookup',
   description:
-    'Look up an HTTP status code by number or keyword. Returns the reason phrase, description, category (1xx Informational, 2xx Success, 3xx Redirection, 4xx Client Error, 5xx Server Error), IANA registry status (assigned or unused), whether the code is cacheable by default, and the defining RFC with section reference. For keyword queries, returns the closest match plus alternatives.',
+    'Look up an HTTP status by number, status line, former name or keyword. Returns the reason phrase, description, category (1xx Informational, 2xx Success, 3xx Redirection, 4xx Client Error, 5xx Server Error), IANA status, default cacheability and defining RFC or draft. A pasted phrase must match the code. Keyword results rank exact phrases and aliases first, then phrase, description and category matches, with ties in code order and other matches in alternatives.',
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
@@ -43,16 +43,16 @@ export const refHttpStatus = tool('ref_http_status', {
         'Status code category (1xx Informational, 2xx Success, 3xx Redirection, 4xx Client Error, 5xx Server Error).',
       ),
     registry_status: z
-      .enum(['assigned', 'unused'])
+      .enum(['assigned', 'unused', 'temporary', 'obsoleted'])
       .describe(
-        'IANA registry status: "assigned" for defined status codes or "unused" for reserved unused codes (306, 418).',
+        'IANA registration status. Codes 306 and 418 are unused. Temporary registrations include the expiry in the description.',
       ),
     cacheable: z
       .boolean()
       .describe(
         'Whether this status code is cacheable by default per its defining RFC (RFC 9110 §15.1, or RFC 7725 §3 for 451).',
       ),
-    rfc: z.string().describe('Defining RFC (e.g., "RFC 9110").'),
+    rfc: z.string().describe('Defining RFC or Internet-Draft identifier.'),
     rfc_section: z
       .string()
       .nullable()
@@ -101,7 +101,7 @@ export const refHttpStatus = tool('ref_http_status', {
       `**Category:** ${result.category}`,
       `**Registry status:** ${result.registry_status}`,
       `**Cacheable:** ${result.cacheable ? 'Yes' : 'No'}`,
-      `**RFC:** ${result.rfc}${result.rfc_section ? ` §${result.rfc_section}` : ''}`,
+      `**${result.rfc.startsWith('draft-') ? 'Draft' : 'RFC'}:** ${result.rfc}${result.rfc_section ? ` §${result.rfc_section}` : ''}`,
       `**Dataset:** ${result.dataset_version}`,
       '',
       result.description,

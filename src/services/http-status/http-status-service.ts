@@ -22,47 +22,71 @@ export interface HttpStatusResult {
   rfc_section: string | null;
 }
 
-export class HttpStatusService {
-  private readonly byCode: Map<number, HttpStatusCode>;
-  private readonly all: HttpStatusCode[];
+// RFC 1945, 2616 (headings and the section 6.1.1 list), 4918 and 7231 phrases, plus common names for 429.
+const aliases = new Map<number, string[]>([
+  [302, ['Moved Temporarily']],
+  [408, ['Request Time-out']],
+  [413, ['Payload Too Large', 'Request Entity Too Large']],
+  [414, ['Request-URI Too Long', 'Request-URI Too Large']],
+  [416, ['Requested Range Not Satisfiable']],
+  [422, ['Unprocessable Entity']],
+  [429, ['rate limit', 'rate limited', 'rate limiting', 'rate limit exceeded']],
+  [504, ['Gateway Time-out']],
+]);
 
-  constructor() {
-    this.all = httpStatusCodes;
-    this.byCode = new Map();
-    for (const s of httpStatusCodes) {
-      this.byCode.set(s.code, s);
-    }
-  }
+function searchKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replaceAll(/[‘’]/g, "'")
+    .replaceAll(/[\s_\p{Dash_Punctuation}]+/gu, ' ')
+    .trim();
+}
+
+const entries = httpStatusCodes.map((status) => ({
+  status,
+  phrase: searchKey(status.reason_phrase),
+  names: (aliases.get(status.code) ?? []).map(searchKey),
+  description: searchKey(status.description),
+  category: searchKey(status.category),
+}));
+
+function exactName(entry: (typeof entries)[number], key: string): boolean {
+  return entry.phrase === key || entry.names.includes(key);
+}
+
+export class HttpStatusService {
+  private readonly byCode = new Map(entries.map((entry) => [entry.status.code, entry]));
 
   lookup(query: string | number, ctx: Context): HttpStatusResult | undefined {
     ctx.log.debug('HTTP status lookup', { query });
-
-    const queryStr = String(query).trim();
-    // Only treat as a numeric code when the string is a plain integer — reject floats
-    // like "404.5" that parseInt() would silently truncate.
-    const isIntegerString = /^\d+$/.test(queryStr);
-    const numQuery =
-      typeof query === 'number'
-        ? Number.isInteger(query)
-          ? query
-          : NaN
-        : isIntegerString
-          ? parseInt(queryStr, 10)
-          : NaN;
-
-    if (!Number.isNaN(numQuery)) {
-      const status = this.byCode.get(numQuery);
-      return status ? { ...status } : undefined;
+    const text = String(query).trim();
+    if (typeof query === 'number' || /^\d+$/.test(text)) {
+      const status = this.getByCode(Number(text));
+      return status && { ...status };
     }
 
-    // Keyword search
-    const queryLower = String(query).toLowerCase();
-    const matches = this.all.filter(
-      (s) =>
-        s.reason_phrase.toLowerCase().includes(queryLower) ||
-        s.description.toLowerCase().includes(queryLower) ||
-        s.category.toLowerCase().includes(queryLower),
-    );
+    // Parse the code before folding punctuation. A pasted phrase must agree with its code.
+    const line = /^(?:HTTP(?:\/\d(?:\.\d)?)?\s+)?(\d{3})(?:\s+(\S.*))?$/iu.exec(text);
+    if (line) {
+      const entry = this.byCode.get(Number(line[1]));
+      if (!entry || (line[2] !== undefined && !exactName(entry, searchKey(line[2])))) return;
+      return { ...entry.status };
+    }
+
+    const key = searchKey(text);
+    if (!key) return;
+    // Each row enters only its strongest tier. The registry is in code order.
+    const exact: HttpStatusCode[] = [];
+    const phrases: HttpStatusCode[] = [];
+    const descriptions: HttpStatusCode[] = [];
+    const categories: HttpStatusCode[] = [];
+    for (const entry of entries) {
+      if (exactName(entry, key)) exact.push(entry.status);
+      else if (entry.phrase.includes(key)) phrases.push(entry.status);
+      else if (entry.description.includes(key)) descriptions.push(entry.status);
+      else if (entry.category.includes(key)) categories.push(entry.status);
+    }
+    const matches = [...exact, ...phrases, ...descriptions, ...categories];
 
     const primary = matches[0];
     if (!primary) return;
@@ -79,7 +103,7 @@ export class HttpStatusService {
   }
 
   getByCode(code: number): HttpStatusCode | undefined {
-    return this.byCode.get(code);
+    return this.byCode.get(code)?.status;
   }
 }
 
