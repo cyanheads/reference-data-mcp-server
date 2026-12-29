@@ -119,6 +119,7 @@ describe('refUnicodeLookup — input schema', () => {
     expect(refUnicodeLookup.input.parse({ query: 'a' })).toEqual({
       query: 'a',
       by: 'auto',
+      records: 'all',
       offset: 0,
       limit: 32,
     });
@@ -150,12 +151,27 @@ describe('refUnicodeLookup — input schema', () => {
 });
 
 describe('refUnicodeLookup — wiring', () => {
+  it('keeps name-shaped input and its whitespace literal in auto and text', async () => {
+    for (const by of ['auto', 'text'] as const) {
+      const { data, blocks } = await lookup({ query: ' en dash\t', by });
+      expect(data.interpreted_as).toBe('text');
+      expect(data.code_points.map((r) => r.decimal)).toEqual([
+        32, 101, 110, 32, 100, 97, 115, 104, 9,
+      ]);
+      expect(blocks[0]).toContain('[8] U+0009');
+      if (by === 'text') expect(data.notice).toBeUndefined();
+    }
+  });
+
   it('returns the U+200B record on both surfaces, with no notice', async () => {
     const { result, blocks } = await lookup({ query: 'U+200B' });
     expect(result.structuredContent).toEqual({
       interpreted_as: 'code_point',
+      records: 'all',
       unicode_version: '18.0.0',
       summary: {
+        scripts: [],
+        ascii_lookalike_indices: [],
         code_point_count: 1,
         grapheme_cluster_count: 1,
         utf16_length: 1,
@@ -176,6 +192,7 @@ describe('refUnicodeLookup — wiring', () => {
           name: 'ZERO WIDTH SPACE',
           label: null,
           aliases: [{ alias: 'ZWSP', type: 'abbreviation' }],
+          ascii_lookalike: null,
           category: 'Cf',
           category_name: 'Format',
           code_point_type: 'format',
@@ -201,6 +218,9 @@ describe('refUnicodeLookup — wiring', () => {
         '**Invisible:** 1 at index 0',
         '**Bidi controls:** none',
         '**NFKC-changed:** none',
+        '**ASCII lookalikes:** none',
+        '**Scripts:** none',
+        '**Records:** all',
         '**Page:** code points 0–0 of 1 · **Truncated:** No · **Next offset:** none (last page)',
         '',
         '## [0] U+200B `\\u{200B}` — ZERO WIDTH SPACE',
@@ -209,6 +229,7 @@ describe('refUnicodeLookup — wiring', () => {
         '**Whitespace:** No · **Default-ignorable:** Yes · **Bidi control:** No · **Invisible:** Yes',
         '**NFC:** U+200B · **NFD:** U+200B · **NFKC:** U+200B · **NFKD:** U+200B',
         '**Aliases:** ZWSP (abbreviation)',
+        '**ASCII lookalike:** none',
       ].join('\n'),
     ]);
   });
@@ -382,10 +403,184 @@ describe('refUnicodeLookup — wiring', () => {
   );
 });
 
+describe('refUnicodeLookup — names, flags and visual similarity', () => {
+  it.each([
+    ['en dash', 'U+2013'],
+    ['ZWSP', 'U+200B'],
+    ['no-break space', 'U+00A0'],
+    ['no_break\u0085space', 'U+00A0'],
+    ['Hangul syllable gag', 'U+AC01'],
+    ['CJK UNIFIED IDEOGRAPH-4E00', 'U+4E00'],
+    ['CJK_compatibility ideograph2f800', 'U+2F800'],
+    ['tibetan letter a', 'U+0F68'],
+    ['Tibetan letter_-a', 'U+0F60'],
+    ['hangul jungseong oe', 'U+116C'],
+    ['Hangul_jungseong_o-e', 'U+1180'],
+    ['single shift 2', 'U+008E'],
+    ['domino tile vertical 06 03', 'U+1F090'],
+  ])('prefers the exact name or alias %s', async (query, value) => {
+    const { data, blocks } = await lookup({ query, by: 'name' });
+    expect(data).toMatchObject({
+      interpreted_as: 'name',
+      code_points: [{ code_point: value }],
+      next_offset: null,
+    });
+    expect(blocks[0]).toContain(`[0] ${value}`);
+    expect(blocks[0]).toContain('**Interpreted as:** name');
+    if (query === 'ZWSP') {
+      expect(blocks[0]).toContain('\\u{200B}');
+      expect(JSON.stringify(data)).not.toContain('\u200b');
+    }
+  });
+
+  it('suggests only exact multiword names and aliases in auto', async () => {
+    for (const query of ['en dash', 'zero_width_space', 'line feed']) {
+      const { data, blocks } = await lookup({ query });
+      expect(data.notice).toContain('by "name"');
+      expect(rendered(blocks[1] ?? '')).toEqual([data.notice]);
+    }
+    for (const query of ['ZWSP', 'SPACE', 'arrow right double', 'en dash!']) {
+      expect((await lookup({ query })).data.notice).toBeUndefined();
+    }
+  });
+
+  it('searches stored names by substrings in any order, with independent clusters', async () => {
+    const { data, blocks } = await lookup({ by: 'name', query: 'arrow right double', limit: 10 });
+    expect(data.code_points[6]).toMatchObject({ code_point: 'U+21D2', index: 6 });
+    expect(blocks[0]).toContain('RIGHTWARDS DOUBLE ARROW');
+    const marks = await lookup({ by: 'name', query: 'combining', limit: 2, offset: 1 });
+    expect(marks.data.code_points.map((r) => r.cluster_index)).toEqual([1, 2]);
+    expect(marks.data.summary.grapheme_cluster_count).toBe(marks.data.summary.code_point_count);
+    expect(marks.data.next_offset).toBe(3);
+    const cjk = await lookup({ by: 'name', query: 'cjk' });
+    expect(cjk.data.summary.code_point_count).toBe(205);
+    expect(cjk.blocks[0]).toContain('CJK RADICAL');
+  });
+
+  it('finds only stored names on a partial hexadecimal range query', async () => {
+    const { data, blocks } = await lookup({ query: 'CJK UNIFIED IDEOGRAPH-4E0', by: 'name' });
+    expect(data.code_points.map((r) => r.code_point)).toEqual(['U+1F229', 'U+1F22A', 'U+1F241']);
+    expect(blocks[0]).toContain('SQUARED CJK UNIFIED IDEOGRAPH');
+  });
+
+  it('selects flagged name hits by match position, including beyond the first page', async () => {
+    const { data, blocks } = await lookup({
+      query: 'letter',
+      by: 'name',
+      records: 'flagged',
+      limit: 1,
+      offset: 1,
+    });
+    expect(data.summary.code_point_count).toBe(11536);
+    expect(data.code_points).toMatchObject([{ index: 176, cluster_index: 176 }]);
+    expect(data.next_offset).toBe(2);
+    expect(blocks[0]).toContain('[176]');
+    expect(blocks[0]).toContain('**Next offset:** 2');
+  });
+
+  it.each([' __ ', '---', 'zws', 'CJK UNIFIED IDEOGRAPH-0000', 'not a unicode name'])(
+    'reports an actionable miss for %j',
+    async (query) => {
+      const { structured, text } = await lookupError({ query, by: 'name' });
+      const guidance = query === ' __ ' || query === '---' ? 'letter or digit' : 'fewer words';
+      expect(structured).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.NotFound,
+          data: { reason: 'no_match', recovery: { hint: expect.stringContaining(guidance) } },
+        },
+      });
+      expect(text).toContain(guidance);
+    },
+  );
+
+  it('pages the union once per index and distinguishes an exhausted page', async () => {
+    const input = {
+      query: 'a\u00a0b\u202ec\u2011',
+      by: 'text',
+      records: 'flagged',
+      limit: 2,
+    } as const;
+    const { data, blocks } = await lookup(input);
+    expect(data).toMatchObject({
+      code_points: [{ index: 1 }, { index: 3 }],
+      truncated: true,
+      next_offset: 2,
+    });
+    expect(blocks[0]).toContain('flagged');
+    expect(blocks[0]).not.toContain('1–3');
+    const last = await lookup({ ...input, offset: 2 });
+    expect(last.data).toMatchObject({
+      summary: data.summary,
+      code_points: [{ index: 5 }],
+      next_offset: null,
+      truncated: false,
+    });
+    expect(last.blocks[0]).toContain('[5] U+2011');
+    const past = await lookup({ ...input, offset: 3 });
+    expect(past.data).toMatchObject({
+      summary: data.summary,
+      code_points: [],
+      next_offset: null,
+      truncated: false,
+      notice: expect.stringContaining('offset 3'),
+    });
+    expect(rendered(past.blocks[1] ?? '')).toEqual([past.data.notice]);
+  });
+
+  it('retains astral offsets, cluster positions and limit notices', async () => {
+    const { data, blocks } = await lookup({
+      query: `😀e\u0301${'\u00a0'.repeat(129)}`,
+      records: 'flagged',
+      limit: 200,
+    });
+    expect(data.code_points[0]).toMatchObject({ index: 3, utf16_offset: 4, cluster_index: 2 });
+    expect(data.code_points).toHaveLength(128);
+    expect(data.next_offset).toBe(128);
+    expect(rendered(blocks[1] ?? '')).toEqual([clampNotice(200)]);
+  });
+
+  it('keeps visual similarity independent from flags across the whole input', async () => {
+    const { data, blocks } = await lookup({ query: 'раураl', records: 'flagged', limit: 1 });
+    expect(data).toMatchObject({
+      summary: { ascii_lookalike_indices: [0, 1, 2, 3, 4], scripts: ['Cyrillic', 'Latin'] },
+      code_points: [],
+      truncated: false,
+      next_offset: null,
+      notice: expect.stringContaining('No flagged'),
+    });
+    expect(rendered(blocks[1] ?? '')).toEqual([data.notice]);
+    expect(blocks[0]).toContain('Cyrillic, Latin');
+    expect(blocks[0]).toContain('5 at index 0, 1, 2, 3, 4');
+  });
+
+  it('preserves prototypes through CommonMark and keeps Unknown script', async () => {
+    const { data, blocks } = await lookup({ query: '１ｍ\u00a0é1Im|＊＼\u0378\u0300' });
+    expect(data.summary.scripts).toEqual(['Latin', 'Unknown']);
+    expect(data.code_points.map((r) => r.ascii_lookalike)).toEqual([
+      'l',
+      'rn',
+      ' ',
+      null,
+      null,
+      null,
+      null,
+      null,
+      '*',
+      '\\',
+      null,
+      null,
+    ]);
+    for (const value of ['l', 'rn', ' ', '*', '\\'])
+      expect(rendered(blocks[0] ?? '').join('\n')).toContain(`ASCII lookalike: {code:${value}}`);
+  });
+});
+
 describe('refUnicodeLookup — paging', () => {
   /** 300 code points with a zero width space at index 150. */
   const LONG = `${'a'.repeat(150)}${cp(0x200b)}${'b'.repeat(149)}`;
   const LONG_SUMMARY = {
+    scripts: ['Latin'],
+    ascii_lookalike_indices: [],
     code_point_count: 300,
     grapheme_cluster_count: 300,
     utf16_length: 300,
@@ -459,6 +654,7 @@ describe('refUnicodeLookup — paging', () => {
 describe('refUnicodeLookup — same data on both surfaces', () => {
   const RECORD_FIELDS = [
     'aliases',
+    'ascii_lookalike',
     'block',
     'category',
     'category_name',
@@ -481,11 +677,13 @@ describe('refUnicodeLookup — same data on both surfaces', () => {
     'utf8',
   ];
   const SUMMARY_FIELDS = [
+    'ascii_lookalike_indices',
     'bidi_control_indices',
     'code_point_count',
     'grapheme_cluster_count',
     'invisible_indices',
     'nfkc_changed_indices',
+    'scripts',
     'utf16_length',
     'utf8_length',
     'well_formed',
@@ -504,6 +702,7 @@ describe('refUnicodeLookup — same data on both surfaces', () => {
         `Whitespace: ${yesNo(record.is_whitespace)} · Default-ignorable: ${yesNo(record.is_default_ignorable)} · Bidi control: ${yesNo(record.is_bidi_control)} · Invisible: ${yesNo(record.is_invisible)}`,
         `NFC: ${nfc.join(' ')} · NFD: ${nfd.join(' ')} · NFKC: ${nfkc.join(' ')} · NFKD: ${nfkd.join(' ')}`,
         `Aliases: ${aliases === '' ? 'none' : aliases}`,
+        `ASCII lookalike: ${record.ascii_lookalike === null ? 'none' : `{code:${record.ascii_lookalike}}`}`,
       ].join('\n'),
     ];
   }
@@ -525,6 +724,9 @@ describe('refUnicodeLookup — same data on both surfaces', () => {
         `Invisible: ${indexList(summary.invisible_indices)}`,
         `Bidi controls: ${indexList(summary.bidi_control_indices)}`,
         `NFKC-changed: ${indexList(summary.nfkc_changed_indices)}`,
+        `ASCII lookalikes: ${indexList(summary.ascii_lookalike_indices)}`,
+        `Scripts: ${summary.scripts.join(', ') || 'none'}`,
+        `Records: ${data.records}`,
         `Page: ${page} · Truncated: ${yesNo(data.truncated)} · Next offset: ${data.next_offset ?? 'none (last page)'}`,
       ].join('\n'),
     ];

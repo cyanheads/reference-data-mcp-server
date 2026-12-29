@@ -1,13 +1,17 @@
 /**
  * @fileoverview Decodes the generated Unicode data modules (`src/data/unicode/`) into lookup
  * tables: character names (stored, Hangul syllable NR1, ideograph-range NR2), name aliases,
- * per-code-point properties, blocks, and normalization forms. Every answer comes from the
- * bundled Unicode Character Database; the runtime's own Unicode support is never consulted, so
+ * per-code-point properties, blocks, normalization forms and ASCII prototypes. The bundled
+ * Unicode Character Database and UTS #39 data supply the code point properties, so
  * Bun and Node answer identically.
  * @module services/unicode/unicode-tables
  */
 
 import { internalError } from '@cyanheads/mcp-ts-core/errors';
+import {
+  ASCII_LOOKALIKES,
+  UCD_VERSION as SECURITY_VERSION,
+} from '../../data/unicode/confusables.js';
 import {
   DERIVED_NAME_RANGES,
   JAMO_SHORT_NAMES,
@@ -35,6 +39,7 @@ import {
   PROPERTY_TUPLES,
   SCRIPTS,
 } from '../../data/unicode/properties.js';
+import { createNameSearch } from './name-search.js';
 
 /** Version of the bundled Unicode Character Database. */
 export const UNICODE_VERSION: string = PROPERTIES_UCD_VERSION;
@@ -100,13 +105,15 @@ export interface NormalizationForms {
 }
 
 /**
- * Lookups over the bundled Unicode Character Database. Each accepts any integer from 0 to
+ * Lookups over the bundled Unicode data. Each numeric lookup accepts any integer from 0 to
  * 0x10FFFF, surrogates and unassigned code points included, and throws only for a value
  * outside that range.
  */
-export interface UnicodeTables {
+export interface UnicodeTables extends ReturnType<typeof createNameSearch> {
   /** Name aliases in `NameAliases.txt` order; `[]` when the code point has none. */
   aliases(codePoint: number): NameAlias[];
+  /** Direct UTS #39 prototype if the source is non-ASCII and every target is ASCII. */
+  asciiLookalike(codePoint: number): string | null;
   /** `Blocks.txt` block name; null outside every block (property value `No_Block`). */
   block(codePoint: number): string | null;
   /** General_Category long alias for a short alias (`Cf` → `Format`); throws for any other value. */
@@ -141,7 +148,7 @@ export function getUnicodeProperties(codePoint: number): CodePointProperties {
 }
 
 /**
- * Loads the three data modules and returns their lookups. Validates every table while it decodes,
+ * Loads the data modules and returns their lookups. Validates every table while it decodes,
  * so a malformed or mismatched table fails here rather than at lookup time. Call once at startup.
  * @throws McpError (InternalError) with `data.table` and `data.field` naming the defective table.
  */
@@ -160,14 +167,18 @@ export function loadUnicodeTables(): UnicodeTables {
       `${NORMALIZATION_UCD_VERSION} differs from ${PROPERTIES_UCD_VERSION}`,
     );
   }
-  const name = decodeNames();
+  const prototypes = decodePrototypes();
   const aliases = decodeAliases();
   propertyTable ??= decodeProperties();
   const { properties, categoryName } = propertyTable;
+  const { name, findByName, suggestsName } = decodeNames(aliases, properties);
   const block = decodeBlocks();
   const { hasNfkcChange, normalization } = decodeNormalization();
   return {
-    aliases: (codePoint) => aliases(checkCodePoint(codePoint)),
+    aliases: (codePoint) => [...(aliases.get(checkCodePoint(codePoint)) ?? [])],
+    findByName,
+    suggestsName,
+    asciiLookalike: (codePoint) => prototypes.get(checkCodePoint(codePoint)) ?? null,
     block: (codePoint) => block(checkCodePoint(codePoint)),
     categoryName,
     hasNfkcChange: (codePoint) => hasNfkcChange(checkCodePoint(codePoint)),
@@ -177,7 +188,35 @@ export function loadUnicodeTables(): UnicodeTables {
   };
 }
 
-function decodeNames(): (codePoint: number) => string | null {
+function decodePrototypes(): Map<number, string> {
+  const table = 'confusables';
+  const field = 'ASCII_LOOKALIKES';
+  if (SECURITY_VERSION !== PROPERTIES_UCD_VERSION) {
+    malformed(table, 'UCD_VERSION', `${SECURITY_VERSION} differs from ${PROPERTIES_UCD_VERSION}`);
+  }
+  const prototypes = new Map<number, string>();
+  for (const entry of ASCII_LOOKALIKES.split(';')) {
+    const [source = '', target = '', extra] = entry.split(':');
+    const cp = parseNumber(source, 36, table, field);
+    const bytes = target.split('.').map((value) => parseNumber(value, 36, table, field));
+    if (
+      extra !== undefined ||
+      cp < 128 ||
+      cp > MAX_CODE_POINT ||
+      prototypes.has(cp) ||
+      bytes.some((value) => value >= 128)
+    ) {
+      malformed(table, field, `invalid mapping for ${source}`);
+    }
+    prototypes.set(cp, String.fromCharCode(...bytes));
+  }
+  return prototypes;
+}
+
+function decodeNames(
+  aliases: ReadonlyMap<number, readonly NameAlias[]>,
+  properties: UnicodeTables['properties'],
+) {
   const table = 'names';
   const alphabetLength = NAME_CODE_ALPHABET.length;
   const digitOf = new Int8Array(128).fill(-1);
@@ -241,9 +280,7 @@ function decodeNames(): (codePoint: number) => string | null {
   });
 
   const runFields = NAME_RUNS.split(',');
-  const runStarts = new Int32Array(runFields.length);
-  const runLengths = new Int32Array(runFields.length);
-  const runOrdinals = new Int32Array(runFields.length);
+  const stored = new Map<number, string>();
   let runEnd = 0;
   let ordinal = 0;
   runFields.forEach((field, i) => {
@@ -252,9 +289,9 @@ function decodeNames(): (codePoint: number) => string | null {
     const length = parseNumber(lengthText, 36, table, 'NAME_RUNS');
     if ((i > 0 && gap === 0) || length === 0)
       malformed(table, 'NAME_RUNS', `run ${i} is empty or adjacent`);
-    runStarts[i] = runEnd + gap;
-    runLengths[i] = length;
-    runOrdinals[i] = ordinal;
+    if (ordinal + length > storedNames.length)
+      malformed(table, 'NAME_RUNS', 'run exceeds stored names');
+    for (let n = 0; n < length; n++) stored.set(runEnd + gap + n, at(storedNames, ordinal + n));
     runEnd += gap + length;
     ordinal += length;
   });
@@ -279,25 +316,30 @@ function decodeNames(): (codePoint: number) => string | null {
 
   const derived = parseRangeList(DERIVED_NAME_RANGES, table, 'DERIVED_NAME_RANGES');
 
-  return (codePoint) => {
-    const run = floorIndex(runStarts, codePoint);
-    if (run >= 0) {
-      const offset = codePoint - at(runStarts, run);
-      if (offset < at(runLengths, run)) return at(storedNames, at(runOrdinals, run) + offset);
-    }
-    if (codePoint >= HANGUL_FIRST && codePoint <= HANGUL_LAST) {
-      const s = codePoint - HANGUL_FIRST;
-      const l = at(jamoL, Math.floor(s / JAMO_VT_COUNT));
-      const v = at(jamoV, Math.floor((s % JAMO_VT_COUNT) / JAMO_T_COUNT));
-      const t = at(jamoT, s % JAMO_T_COUNT);
-      return `HANGUL SYLLABLE ${l}${v}${t}`;
-    }
+  function hangulName(codePoint: number) {
+    const s = codePoint - HANGUL_FIRST;
+    const l = at(jamoL, Math.floor(s / JAMO_VT_COUNT));
+    const v = at(jamoV, Math.floor((s % JAMO_VT_COUNT) / JAMO_T_COUNT));
+    const t = at(jamoT, s % JAMO_T_COUNT);
+    return `HANGUL SYLLABLE ${l}${v}${t}`;
+  }
+  function* syllables() {
+    for (let cp = HANGUL_FIRST; cp <= HANGUL_LAST; cp++) yield [cp, hangulName(cp)] as const;
+  }
+  function name(codePoint: number) {
+    const entry = stored.get(codePoint);
+    if (entry !== undefined) return entry;
+    if (codePoint >= HANGUL_FIRST && codePoint <= HANGUL_LAST) return hangulName(codePoint);
     const range = derived.find(codePoint);
     return range === null ? null : `${range}${hex(codePoint)}`;
-  };
+  }
+  const search = createNameSearch(stored, aliases, syllables(), derived.find, (unit) =>
+    unit < 128 ? unit === 32 || (unit >= 9 && unit <= 13) : properties(unit).whiteSpace,
+  );
+  return { name, ...search };
 }
 
-function decodeAliases(): (codePoint: number) => NameAlias[] {
+function decodeAliases() {
   const table = 'names';
   const types = NAME_ALIAS_TYPES.split(',').map((type) => {
     if (!isOneOf(NAME_ALIAS_TYPE_VALUES, type))
@@ -322,7 +364,7 @@ function decodeAliases(): (codePoint: number) => NameAlias[] {
     });
     byCodePoint.set(codePoint, aliases);
   }
-  return (codePoint) => [...(byCodePoint.get(codePoint) ?? [])];
+  return byCodePoint;
 }
 
 function decodeProperties(): Pick<UnicodeTables, 'categoryName' | 'properties'> {

@@ -1,15 +1,14 @@
 /**
- * @fileoverview Tool for identifying the code points in a string, or looking up code points by
- * U+XXXX or decimal notation, from the bundled Unicode Character Database.
+ * @fileoverview Inspect literal text, notation or Unicode name matches from bundled Unicode data.
  * @module mcp-server/tools/definitions/ref-unicode-lookup
  */
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
-import { charDisplay } from '@/services/unicode/display-escape.js';
-import { CODE_POINT_TYPES, LOOKUP_MODES } from '@/services/unicode/types.js';
-import { getUnicodeService, parseQuery } from '@/services/unicode/unicode-service.js';
+import { charDisplay, codeSpan } from '@/services/unicode/display-escape.js';
+import { CODE_POINT_TYPES, LOOKUP_MODES, RECORD_MODES } from '@/services/unicode/types.js';
+import { getUnicodeService } from '@/services/unicode/unicode-service.js';
 import { UNICODE_VERSION } from '@/services/unicode/unicode-tables.js';
 
 const AliasSchema = z
@@ -67,6 +66,12 @@ const CodePointRecordSchema = z
         'The character itself when it displays safely; null for control, format, bidi-control, separator, combining, space, default-ignorable, private-use, surrogate, noncharacter, and reserved code points.',
       ),
     decimal: z.number().int().describe('The code point value as a decimal number.'),
+    ascii_lookalike: z
+      .string()
+      .nullable()
+      .describe(
+        'Direct UTS #39 visual prototype when a non-ASCII character maps entirely to ASCII, otherwise null. A prototype can span characters. For example, l also represents 1, I and |, and rn represents m.',
+      ),
     name: z
       .string()
       .nullable()
@@ -124,7 +129,18 @@ const CodePointRecordSchema = z
 
 const SummarySchema = z
   .object({
-    code_point_count: z.number().int().describe('Code points in the whole input.'),
+    code_point_count: z
+      .number()
+      .int()
+      .describe('Code points in the whole input, or all name matches before filtering.'),
+    scripts: z
+      .array(z.string().describe('Script property value.'))
+      .describe('Distinct scripts in first-seen order, excluding Common and Inherited.'),
+    ascii_lookalike_indices: z
+      .array(z.number().int().describe('Index of a character with an ASCII prototype.'))
+      .describe(
+        'All indices with a non-null ascii_lookalike, ascending. Visual similarity alone does not flag a character.',
+      ),
     grapheme_cluster_count: z
       .number()
       .int()
@@ -174,12 +190,13 @@ function recordLines(record: z.infer<typeof CodePointRecordSchema>): string[] {
     `**Whitespace:** ${yesNo(record.is_whitespace)} · **Default-ignorable:** ${yesNo(record.is_default_ignorable)} · **Bidi control:** ${yesNo(record.is_bidi_control)} · **Invisible:** ${yesNo(record.is_invisible)}`,
     `**NFC:** ${nfc.join(' ')} · **NFD:** ${nfd.join(' ')} · **NFKC:** ${nfkc.join(' ')} · **NFKD:** ${nfkd.join(' ')}`,
     `**Aliases:** ${aliases === '' ? 'none' : aliases}`,
+    `**ASCII lookalike:** ${record.ascii_lookalike === null ? 'none' : codeSpan(record.ascii_lookalike)}`,
   ];
 }
 
 export const refUnicodeLookup = tool('ref_unicode_lookup', {
   title: 'Unicode Character Lookup',
-  description: `Identify every code point in a string, or look up code points written as U+XXXX or as decimal numbers. Each code point returns its Unicode name (or code point label and aliases), general category, code point type, block, script, whitespace, default-ignorable, bidi-control, and invisible flags, UTF-8 and UTF-16 encodings, its NFC/NFD/NFKC/NFKD forms, and the grapheme cluster it belongs to. The summary covers the whole input and lists the index of every invisible, bidi-control, and NFKC-changed code point. Use it to find zero-width spaces, non-breaking spaces, bidi overrides, compatibility look-alikes (such as non-breaking hyphens, fullwidth letters, and ligatures), and other hidden characters, or to see how an emoji sequence or a combining mark is built; pass by "text" for any text you did not write yourself. Data is the Unicode Character Database ${UNICODE_VERSION}, bundled. In the text output, characters that would not display safely appear as \\u{XXXX} escapes.`,
+  description: `Identify every code point in a string, look up U+XXXX or decimal numbers, or search Unicode names with by "name". Each record includes the name, aliases, category, block, script, flags, encodings, normalization forms, grapheme cluster and ASCII visual prototype. Inspect unfamiliar text with by "text". For long text use records "flagged" to page through invisible, bidi-control and NFKC-changed characters. The whole-input summary also lists scripts and ASCII lookalikes, which ordinary text can contain. Uses bundled Unicode ${UNICODE_VERSION} character and security data. Unsafe characters appear as \\u{XXXX} escapes in text output.`,
   annotations: { readOnlyHint: true, openWorldHint: false },
 
   input: z.object({
@@ -188,13 +205,19 @@ export const refUnicodeLookup = tool('ref_unicode_lookup', {
       .min(1)
       .max(4096)
       .describe(
-        'Text to inspect, or code points to look up. In auto mode a query made only of U+ tokens ("U+200B", "U+0041 U+030A") is read as code points; anything else is inspected code point by code point, whitespace included. At most 4,096 code points; a character above U+FFFF, such as an emoji, counts as one.',
+        'Text to inspect, code points to look up, or a Unicode name to search with by "name". In auto mode a query made only of U+ tokens ("U+200B", "U+0041 U+030A") is read as code points. Anything else is inspected as text, whitespace included. At most 4,096 code points, counting an emoji above U+FFFF as one.',
       ),
     by: z
       .enum(LOOKUP_MODES)
       .default('auto')
       .describe(
-        'How to read query. auto: code point notation when every token is U+ followed by hex digits, otherwise literal text. text: inspect every code point of query as written; pass it for any text you did not write yourself, since auto reads text made only of U+ tokens as the code points they name. code_point: tokens of 1-6 hex digits, optionally written U+XXXX, 0xXXXX, or \\u{XXXX}, separated by spaces or commas. decimal: tokens of decimal digits from 0 to 1114111, separated by spaces or commas.',
+        'How to read query. auto: code point notation when every token is U+ followed by hex digits, otherwise literal text. text: inspect every code point of query as written; pass it for any text you did not write yourself, since auto reads text made only of U+ tokens as the code points they name. code_point: tokens of 1-6 hex digits, optionally written U+XXXX, 0xXXXX, or \\u{XXXX}, separated by spaces or commas. decimal: tokens of decimal digits from 0 to 1114111, separated by spaces or commas. name: exact Unicode name or formal alias under UAX44-LM2 (case, whitespace, underscores and most medial hyphens ignored), otherwise all terms as substrings of stored names in any order. Derived names and aliases match only exactly.',
+      ),
+    records: z
+      .enum(RECORD_MODES)
+      .default('all')
+      .describe(
+        'Return all records or only flagged ones (invisible, bidi-control or NFKC-changed). Positions always refer to the full input or full list of name matches.',
       ),
     offset: z
       .number()
@@ -202,7 +225,7 @@ export const refUnicodeLookup = tool('ref_unicode_lookup', {
       .min(0)
       .default(0)
       .describe(
-        'Index of the first code point to return, counting from 0. Pass next_offset from the previous response to continue.',
+        'Number of selected records to skip. Pass next_offset from the previous response to continue.',
       ),
     limit: z
       .number()
@@ -216,16 +239,20 @@ export const refUnicodeLookup = tool('ref_unicode_lookup', {
 
   output: z.object({
     interpreted_as: z
-      .enum(['text', 'code_point', 'decimal'])
-      .describe('How query was read: literal text, code point notation, or decimal numbers.'),
+      .enum(LOOKUP_MODES)
+      .exclude(['auto'])
+      .describe(
+        'How query was read. Name matches are in code point order, each a separate cluster.',
+      ),
+    records: z.enum(RECORD_MODES).describe('Selection applied before paging.'),
     unicode_version: z
       .string()
       .describe('Version of the bundled Unicode Character Database the data comes from.'),
     summary: SummarySchema,
     code_points: z
       .array(CodePointRecordSchema)
-      .describe('The code points on this page, in input order.'),
-    truncated: z.boolean().describe('True when code points remain after this page.'),
+      .describe('The selected code points on this page, in input or name match order.'),
+    truncated: z.boolean().describe('True when selected records remain after this page.'),
     next_offset: z
       .number()
       .int()
@@ -238,7 +265,7 @@ export const refUnicodeLookup = tool('ref_unicode_lookup', {
       .string()
       .optional()
       .describe(
-        'How the reading or the page differs from what was asked: a query that looks like a code point number read as text, a limit clamped to 128, or an offset past the end.',
+        'Guidance on literal readings, clamped limits, empty selections or offsets past the end.',
       ),
   },
 
@@ -249,6 +276,15 @@ export const refUnicodeLookup = tool('ref_unicode_lookup', {
   },
 
   errors: [
+    {
+      reason: 'no_match',
+      code: JsonRpcErrorCode.NotFound,
+      when: 'The name search has no terms or matches no character.',
+      recovery:
+        'Try fewer words or check the spelling. Aliases and derived names need an exact name.',
+      thrownBy: 'service',
+      severity: 'notice',
+    },
     {
       reason: 'invalid_code_point',
       code: JsonRpcErrorCode.ValidationError,
@@ -261,12 +297,12 @@ export const refUnicodeLookup = tool('ref_unicode_lookup', {
   ],
 
   handler(input, ctx) {
-    const parsed = parseQuery(input.query, input.by);
-    const inspected = getUnicodeService().inspect(parsed.codePoints, input.offset, input.limit);
-    const notices = [...parsed.notices, ...inspected.notices];
+    const inspected = getUnicodeService().lookup(input);
+    const { notices } = inspected;
     if (notices.length > 0) ctx.enrich.notice(notices.join(' '));
     return {
-      interpreted_as: parsed.interpretedAs,
+      interpreted_as: inspected.interpretedAs,
+      records: input.records,
       unicode_version: UNICODE_VERSION,
       summary: inspected.summary,
       code_points: inspected.codePoints,
@@ -280,9 +316,11 @@ export const refUnicodeLookup = tool('ref_unicode_lookup', {
     const first = records[0];
     const last = records.at(-1);
     const page =
-      first && last
-        ? `code points ${first.index}–${last.index} of ${summary.code_point_count}`
-        : 'none (no code points at this offset)';
+      result.records === 'flagged'
+        ? `${records.length} flagged code point(s)${records.length ? ` at index ${records.map((r) => r.index).join(', ')}` : ''}`
+        : first && last
+          ? `code points ${first.index}–${last.index} of ${summary.code_point_count}`
+          : 'none (no code points at this offset)';
     const lines = [
       `# Unicode: ${summary.code_point_count} code point(s) in ${summary.grapheme_cluster_count} grapheme cluster(s)`,
       `**Interpreted as:** ${result.interpreted_as} · **Unicode:** ${escapeMarkdownInline(result.unicode_version)}`,
@@ -290,6 +328,9 @@ export const refUnicodeLookup = tool('ref_unicode_lookup', {
       `**Invisible:** ${indexList(summary.invisible_indices)}`,
       `**Bidi controls:** ${indexList(summary.bidi_control_indices)}`,
       `**NFKC-changed:** ${indexList(summary.nfkc_changed_indices)}`,
+      `**ASCII lookalikes:** ${indexList(summary.ascii_lookalike_indices)}`,
+      `**Scripts:** ${summary.scripts.map(escapeMarkdownInline).join(', ') || 'none'}`,
+      `**Records:** ${result.records}`,
       `**Page:** ${page} · **Truncated:** ${yesNo(result.truncated)} · **Next offset:** ${result.next_offset ?? 'none (last page)'}`,
     ];
     for (const record of records) lines.push('', ...recordLines(record));

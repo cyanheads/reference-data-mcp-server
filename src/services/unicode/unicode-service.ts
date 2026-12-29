@@ -1,7 +1,7 @@
 /**
  * @fileoverview Unicode lookup service: reads a query into code points (literal text, U+ notation,
- * or decimal numbers), then builds the whole-input summary and the records for one page from the
- * bundled Unicode Character Database tables.
+ * decimal numbers or names), then builds the whole-input summary and selected page from the
+ * bundled Unicode Character Database and UTS #39 tables.
  * @module services/unicode/unicode-service
  */
 
@@ -15,6 +15,7 @@ import type {
   LookupMode,
   NormalizationStrings,
   ParsedQuery,
+  RecordMode,
 } from './types.js';
 import {
   type CodePointProperties,
@@ -241,7 +242,7 @@ function readTokens(tokens: readonly string[], by: 'code_point' | 'decimal'): nu
  * `invalid_code_point` (and the 1-based `token` when one is at fault) for malformed notation, a
  * query holding no tokens, or a value above U+10FFFF. Needs no tables.
  */
-export function parseQuery(query: string, by: LookupMode): ParsedQuery {
+export function parseQuery(query: string, by: Exclude<LookupMode, 'name'>): ParsedQuery {
   switch (by) {
     case 'text':
       return { interpretedAs: 'text', codePoints: codePointsOf(query), notices: [] };
@@ -343,57 +344,118 @@ export class UnicodeService {
     this.#tables = tables;
   }
 
-  /**
-   * Summarizes every code point and builds full records for `[offset, offset + limit)`, with
-   * `limit` clamped to 128. Grapheme clusters and the summary always cover the whole input; an
-   * offset at or past the end returns an empty page with a notice.
-   */
-  inspect(codePoints: readonly number[], offset: number, limit: number): InspectResult {
+  /** Resolve names only on request. Auto still inspects literal text even on an exact name. */
+  lookup({
+    query,
+    by,
+    offset,
+    limit,
+    records,
+  }: {
+    query: string;
+    by: LookupMode;
+    offset: number;
+    limit: number;
+    records: RecordMode;
+  }) {
+    const parsed: ParsedQuery =
+      by === 'name'
+        ? { codePoints: this.#tables.findByName(query), interpretedAs: 'name', notices: [] }
+        : parseQuery(query, by);
+    if (
+      by === 'auto' &&
+      parsed.interpretedAs === 'text' &&
+      !parsed.notices.length &&
+      this.#tables.suggestsName(query)
+    ) {
+      parsed.notices.push(
+        'Inspected as literal text. Pass by "name" to look up the character with this Unicode name or alias.',
+      );
+    }
+    const page = this.inspect(
+      parsed.codePoints,
+      offset,
+      limit,
+      records,
+      parsed.interpretedAs === 'name',
+    );
+    return {
+      ...page,
+      interpretedAs: parsed.interpretedAs,
+      notices: [...parsed.notices, ...page.notices],
+    };
+  }
+
+  /** Summarize the full sequence and materialize only the selected page. Name hits stand alone. */
+  inspect(
+    codePoints: readonly number[],
+    offset: number,
+    limit: number,
+    selection: RecordMode = 'all',
+    independent = false,
+  ): InspectResult {
     const total = codePoints.length;
     const pageSize = Math.min(limit, PAGE_CAP);
-    const end = Math.min(offset + pageSize, total);
     const notices: string[] = [];
     if (limit > PAGE_CAP) {
       notices.push(
         `limit ${limit} exceeds the cap of ${PAGE_CAP}; this page holds at most ${PAGE_CAP} code points.`,
       );
     }
-    if (offset >= total) {
-      notices.push(
-        `offset ${offset} is past the last code point (index ${total - 1}); pass offset 0 to start from the beginning.`,
-      );
-    }
-
-    const clusters = assignClusterIndices(codePoints, this.#tables);
+    const clusters = independent ? null : assignClusterIndices(codePoints, this.#tables);
     const records: CodePointRecord[] = [];
     const invisibleIndices: number[] = [];
     const bidiControlIndices: number[] = [];
     const nfkcChangedIndices: number[] = [];
+    const asciiLookalikeIndices: number[] = [];
+    const scripts = new Set<string>();
+    let selected = 0;
     let utf16Total = 0;
     let utf8Total: number | null = 0;
 
     for (const [index, codePoint] of codePoints.entries()) {
       const properties = this.#tables.properties(codePoint);
-      if (isInvisible(codePoint, properties)) invisibleIndices.push(index);
+      const invisible = isInvisible(codePoint, properties);
+      const changed = this.#tables.hasNfkcChange(codePoint);
+      const prototype = this.#tables.asciiLookalike(codePoint);
+      if (properties.script !== 'Common' && properties.script !== 'Inherited')
+        scripts.add(properties.script);
+      if (prototype !== null) asciiLookalikeIndices.push(index);
+      if (invisible) invisibleIndices.push(index);
       if (properties.bidiControl) bidiControlIndices.push(index);
-      if (this.#tables.hasNfkcChange(codePoint)) nfkcChangedIndices.push(index);
-      if (index >= offset && index < end) {
-        const clusterIndex = clusters[index];
+      if (changed) nfkcChangedIndices.push(index);
+      const include = selection === 'all' || invisible || properties.bidiControl || changed;
+      if (include && selected >= offset && records.length < pageSize) {
+        const clusterIndex = clusters === null ? index : clusters[index];
         if (clusterIndex === undefined) {
           throw new Error(`The grapheme segmenter assigned no cluster to code point ${index}.`);
         }
-        records.push(this.#record(codePoint, properties, index, utf16Total, clusterIndex));
+        records.push(
+          this.#record(codePoint, properties, index, utf16Total, clusterIndex, prototype),
+        );
       }
+      if (include) selected++;
       utf16Total += utf16Length(codePoint);
       const bytes = utf8Bytes(codePoint);
       utf8Total = bytes === null || utf8Total === null ? null : utf8Total + bytes.length;
     }
 
-    const truncated = offset + records.length < total;
+    if (selection === 'flagged' && selected === 0) {
+      notices.push('No flagged code points. Pass records "all" to inspect every code point.');
+    } else if (offset >= selected) {
+      notices.push(
+        selection === 'flagged'
+          ? `offset ${offset} is past the ${selected} flagged code point(s). Pass offset 0 to start from the beginning.`
+          : `offset ${offset} is past the last code point (index ${total - 1}); pass offset 0 to start from the beginning.`,
+      );
+    }
+    const truncated = offset + records.length < selected;
     return {
       summary: {
         code_point_count: total,
-        grapheme_cluster_count: (clusters.at(-1) ?? -1) + 1,
+        grapheme_cluster_count: clusters === null ? total : (clusters.at(-1) ?? -1) + 1,
+        ascii_lookalike_indices: asciiLookalikeIndices,
+        scripts: [...scripts],
         utf16_length: utf16Total,
         utf8_length: utf8Total,
         // Only a surrogate makes the UTF-8 length null, and only a surrogate makes text ill-formed.
@@ -415,6 +477,7 @@ export class UnicodeService {
     index: number,
     utf16Offset: number,
     clusterIndex: number,
+    prototype: string | null,
   ): CodePointRecord {
     const tables = this.#tables;
     const type = codePointType(properties);
@@ -429,6 +492,7 @@ export class UnicodeService {
       name,
       label: name === null ? codePointLabel(type, codePoint) : null,
       aliases: tables.aliases(codePoint),
+      ascii_lookalike: prototype,
       category: properties.generalCategory,
       category_name: tables.categoryName(properties.generalCategory),
       code_point_type: type,

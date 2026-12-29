@@ -41,7 +41,10 @@ const hex = (cp: number): string => cp.toString(16).toUpperCase().padStart(4, '0
 
 /** The prefix when `name` is the NR2 form of `cp` (prefix + its own hex), else null. */
 function derivedPrefix(cp: number, name: string): string | null {
-  return DERIVED_NAME_PREFIXES.find((prefix) => name === `${prefix}${hex(cp)}`) ?? null;
+  const suffix = hex(cp);
+  if (!name.endsWith(suffix)) return null;
+  const prefix = name.slice(0, -suffix.length);
+  return DERIVED_NAME_PREFIXES.includes(prefix) ? prefix : null;
 }
 
 /** The leading JSDoc block of a generated module, with comment markers stripped and lines joined. */
@@ -378,7 +381,14 @@ describe('normalization', () => {
 });
 
 describe('code point range', () => {
-  const lookups = ['aliases', 'block', 'name', 'normalization', 'properties'] as const;
+  const lookups = [
+    'aliases',
+    'asciiLookalike',
+    'block',
+    'name',
+    'normalization',
+    'properties',
+  ] as const;
 
   it.each(lookups)('%s answers U+0000 and U+10FFFF without throwing', (lookup) => {
     expect(() => tables[lookup](0)).not.toThrow();
@@ -395,28 +405,66 @@ describe('code point range', () => {
 });
 
 describe('generated module headers state the decoded entry counts', () => {
+  let visited = 0;
+  let prototypeCount = 0;
+  let changed = 0;
+  const tuples = new Set<CodePointProperties>();
+  let runs = 0;
+  let blocks = 0;
+  let stored = 0;
+  let storedRuns = 0;
+  let derivedRanges = 0;
+  let aliases = 0;
+  let aliasedCodePoints = 0;
+  function nameKind(cp: number) {
+    const name = tables.name(cp);
+    const hangul = cp >= HANGUL_FIRST && cp <= HANGUL_LAST;
+    return name === null || hangul ? null : (derivedPrefix(cp, name) ?? 'stored');
+  }
+  /**
+   * Sweep each plane separately so no single setup step has to decode a million records.
+   * A run crossing a plane boundary counts only in the plane where it starts.
+   */
+  for (let start = 0; start <= MAX_CODE_POINT; start += 0x10000) {
+    beforeAll(() => {
+      let previous = start === 0 ? null : nameKind(start - 1);
+      let previousTuple = start === 0 ? undefined : tables.properties(start - 1);
+      let previousBlock = start === 0 ? null : tables.block(start - 1);
+      for (let cp = start; cp < start + 0x10000; cp++) {
+        visited++;
+        const kind = nameKind(cp);
+        if (kind === 'stored') stored++;
+        if (kind !== null && kind !== previous) {
+          if (kind === 'stored') storedRuns++;
+          else derivedRanges++;
+        }
+        previous = kind;
+        const aliasCount = tables.aliases(cp).length;
+        aliases += aliasCount;
+        if (aliasCount > 0) aliasedCodePoints++;
+        const current = tables.properties(cp);
+        if (current !== previousTuple) runs++;
+        tuples.add(current);
+        previousTuple = current;
+        const block = tables.block(cp);
+        if (block !== null && block !== previousBlock) blocks++;
+        previousBlock = block;
+        if (tables.asciiLookalike(cp) !== null) prototypeCount++;
+        if (cp >= HANGUL_FIRST && cp <= HANGUL_LAST) continue;
+        const { nfc, nfd, nfkc, nfkd } = tables.normalization(cp);
+        if ([nfc, nfd, nfkc, nfkd].some((form) => form.length !== 1 || form[0] !== cp)) changed++;
+      }
+    });
+  }
+  it('covers all seventeen Unicode planes', () => {
+    expect(visited).toBe(1_114_112);
+  });
+  it('confusables.ts: direct ASCII prototypes', () => {
+    expect(prototypeCount).toBe(2262);
+    expect(prototypeCount).toBe(statedCount(headerOf('confusables'), 'non-ASCII code points'));
+  });
   it('names.ts: stored names, runs, derived-name ranges, aliases', () => {
     const header = headerOf('names');
-    let stored = 0;
-    let storedRuns = 0;
-    let derivedRanges = 0;
-    let aliases = 0;
-    let aliasedCodePoints = 0;
-    let previous: string | null = null;
-    for (let cp = 0; cp <= MAX_CODE_POINT; cp++) {
-      const name = tables.name(cp);
-      const hangul = cp >= HANGUL_FIRST && cp <= HANGUL_LAST;
-      const kind = name === null || hangul ? null : (derivedPrefix(cp, name) ?? 'stored');
-      if (kind === 'stored') stored++;
-      if (kind !== null && kind !== previous) {
-        if (kind === 'stored') storedRuns++;
-        else derivedRanges++;
-      }
-      previous = kind;
-      const count = tables.aliases(cp).length;
-      aliases += count;
-      if (count > 0) aliasedCodePoints++;
-    }
     expect(stored).toBe(statedCount(header, 'stored names'));
     expect(storedRuns).toBe(statedCount(header, 'runs'));
     expect(derivedRanges).toBe(statedCount(header, 'derived-name ranges'));
@@ -426,20 +474,6 @@ describe('generated module headers state the decoded entry counts', () => {
 
   it('properties.ts: runs, property tuples, blocks', () => {
     const header = headerOf('properties');
-    const tuples = new Set<CodePointProperties>();
-    let runs = 0;
-    let blocks = 0;
-    let previous: CodePointProperties | undefined;
-    let previousBlock: string | null = null;
-    for (let cp = 0; cp <= MAX_CODE_POINT; cp++) {
-      const current = tables.properties(cp);
-      if (current !== previous) runs++;
-      tuples.add(current);
-      previous = current;
-      const block = tables.block(cp);
-      if (block !== null && block !== previousBlock) blocks++;
-      previousBlock = block;
-    }
     expect(runs).toBe(statedCount(header, 'runs'));
     expect(tuples.size).toBe(statedCount(header, 'distinct property tuples'));
     expect(blocks).toBe(statedCount(header, 'blocks'));
@@ -447,12 +481,6 @@ describe('generated module headers state the decoded entry counts', () => {
 
   it('normalization.ts: code points other than Hangul syllables with a changed form', () => {
     const header = headerOf('normalization');
-    let changed = 0;
-    for (let cp = 0; cp <= MAX_CODE_POINT; cp++) {
-      if (cp >= HANGUL_FIRST && cp <= HANGUL_LAST) continue;
-      const { nfc, nfd, nfkc, nfkd } = tables.normalization(cp);
-      if ([nfc, nfd, nfkc, nfkd].some((form) => form.length !== 1 || form[0] !== cp)) changed++;
-    }
     expect(changed).toBe(statedCount(header, 'code points other than Hangul syllables'));
   });
 });
@@ -465,6 +493,18 @@ describe('loadUnicodeTables — a malformed table fails fast', () => {
     table: string;
     field: string;
   }[] = [
+    {
+      module: '@/data/unicode/confusables.js',
+      patch: () => ({ UCD_VERSION: '17.0.0' }),
+      table: 'confusables',
+      field: 'UCD_VERSION',
+    },
+    ...['1:1', '40:40', '40:1;40:2', '40:', '40:1:2'].map((value) => ({
+      module: '@/data/unicode/confusables.js',
+      patch: () => ({ ASCII_LOOKALIKES: value }),
+      table: 'confusables',
+      field: 'ASCII_LOOKALIKES',
+    })),
     {
       module: '@/data/unicode/names.js',
       patch: () => ({ NAME_CODES: '"' }),

@@ -7,7 +7,9 @@
 import type { NameAlias } from './unicode-tables.js';
 
 /** How a query is read; `auto` picks `code_point` or `text` from the query itself. */
-export const LOOKUP_MODES = ['auto', 'text', 'code_point', 'decimal'] as const;
+export const LOOKUP_MODES = ['auto', 'text', 'code_point', 'decimal', 'name'] as const;
+export const RECORD_MODES = ['all', 'flagged'] as const;
+export type RecordMode = (typeof RECORD_MODES)[number];
 export type LookupMode = (typeof LOOKUP_MODES)[number];
 
 /** The reading actually applied to a query. */
@@ -42,6 +44,7 @@ export interface NormalizationStrings {
 
 export interface CodePointRecord {
   aliases: NameAlias[];
+  ascii_lookalike: string | null;
   block: string | null;
   category: string;
   category_name: string;
@@ -67,11 +70,13 @@ export interface CodePointRecord {
 
 /** Facts about the whole input, independent of the page. */
 export interface UnicodeSummary {
+  ascii_lookalike_indices: number[];
   bidi_control_indices: number[];
   code_point_count: number;
   grapheme_cluster_count: number;
   invisible_indices: number[];
   nfkc_changed_indices: number[];
+  scripts: string[];
   utf8_length: number | null;
   utf16_length: number;
   well_formed: boolean;

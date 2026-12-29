@@ -8,16 +8,16 @@
 import { strictEqual } from 'node:assert';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { LookupMode } from '@/services/unicode/types.js';
-import {
-  getUnicodeService,
-  initUnicodeService,
-  parseQuery,
-} from '@/services/unicode/unicode-service.js';
+import { parseQuery, UnicodeService } from '@/services/unicode/unicode-service.js';
 import { loadUnicodeTables } from '@/services/unicode/unicode-tables.js';
 
+type LookupMode = Parameters<typeof parseQuery>[1];
+
+let tables: ReturnType<typeof loadUnicodeTables>;
+let unicode: UnicodeService;
 beforeAll(() => {
-  initUnicodeService();
+  tables = loadUnicodeTables();
+  unicode = new UnicodeService(tables);
 });
 
 const N1 =
@@ -36,7 +36,7 @@ function thrown(run: () => unknown): unknown {
 }
 
 function lookup(query: string, by: LookupMode = 'auto', offset = 0, limit = 32) {
-  return getUnicodeService().inspect(parseQuery(query, by).codePoints, offset, limit);
+  return unicode.inspect(parseQuery(query, by).codePoints, offset, limit);
 }
 
 /** The single record a one-code-point query returns. */
@@ -419,6 +419,7 @@ describe('inspect — records', () => {
       name: 'ZERO WIDTH SPACE',
       label: null,
       aliases: [{ alias: 'ZWSP', type: 'abbreviation' }],
+      ascii_lookalike: null,
       category: 'Cf',
       category_name: 'Format',
       code_point_type: 'format',
@@ -884,6 +885,8 @@ describe('inspect — summary and clusters', () => {
     expect(result.codePoints.map((r) => r.utf16_offset)).toEqual([0, 2, 3, 5, 6, 8, 9]);
     expect(result.summary).toEqual({
       code_point_count: 7,
+      ascii_lookalike_indices: [],
+      scripts: [],
       grapheme_cluster_count: 1,
       utf16_length: 11,
       utf8_length: 25,
@@ -909,6 +912,8 @@ describe('inspect — summary and clusters', () => {
     const result = lookup(`hello${cp(0x200b)} world`);
     expect(result.summary).toEqual({
       code_point_count: 12,
+      ascii_lookalike_indices: [],
+      scripts: ['Latin'],
       grapheme_cluster_count: 12,
       utf16_length: 12,
       utf8_length: 14,
@@ -958,6 +963,8 @@ describe('inspect — summary and clusters', () => {
     const paged = lookup(repro, 'text', 0, 5);
     expect(paged.summary).toEqual({
       code_point_count: 28,
+      ascii_lookalike_indices: [20],
+      scripts: ['Latin'],
       grapheme_cluster_count: 27,
       utf16_length: 28,
       utf8_length: 35,
@@ -970,21 +977,25 @@ describe('inspect — summary and clusters', () => {
     expect(pastEnd.summary).toEqual(paged.summary);
   });
 
-  it('hasNfkcChange agrees with normalization(cp).nfkc across every Unicode code point', () => {
-    const tables = loadUnicodeTables();
-    for (let codePoint = 0; codePoint <= 0x10ffff; codePoint++) {
-      const { nfkc } = tables.normalization(codePoint);
-      const expected = nfkc.length !== 1 || nfkc[0] !== codePoint;
-      strictEqual(tables.hasNfkcChange(codePoint), expected, `U+${codePoint.toString(16)}`);
-    }
-    for (const invalid of [-1, 0x110000, 1.5, Number.NaN]) {
-      expect(() => tables.hasNfkcChange(invalid)).toThrow(
-        expect.objectContaining({
-          code: JsonRpcErrorCode.InternalError,
-          data: { codePoint: invalid },
-        }),
-      );
-    }
+  describe('hasNfkcChange agrees with normalization(cp).nfkc across every Unicode code point', () => {
+    it.each(Array.from({ length: 17 }, (_, plane) => plane))('plane %i', (plane) => {
+      const start = plane * 0x10000;
+      for (let codePoint = start; codePoint < start + 0x10000; codePoint++) {
+        const { nfkc } = tables.normalization(codePoint);
+        const expected = nfkc.length !== 1 || nfkc[0] !== codePoint;
+        strictEqual(tables.hasNfkcChange(codePoint), expected, `U+${codePoint.toString(16)}`);
+      }
+    });
+    it('rejects invalid code points', () => {
+      for (const invalid of [-1, 0x110000, 1.5, Number.NaN]) {
+        expect(() => tables.hasNfkcChange(invalid)).toThrow(
+          expect.objectContaining({
+            code: JsonRpcErrorCode.InternalError,
+            data: { codePoint: invalid },
+          }),
+        );
+      }
+    });
   });
 
   it('counts U+FFFF as one UTF-16 unit and U+10000 as two', () => {
@@ -995,7 +1006,7 @@ describe('inspect — summary and clusters', () => {
 });
 
 describe('inspect — paging', () => {
-  const service = () => getUnicodeService();
+  const service = () => unicode;
   const as = Array.from({ length: 300 }, () => 0x61);
 
   it('returns the default 32 code points with a continuation', () => {
@@ -1139,6 +1150,31 @@ describe('linear time over caller text', () => {
   const longLine = (size: number) => `${'x'.repeat(size)}\ny`;
   const breaksThroughout = (size: number) => fill('  \r\n', size);
 
+  describe('name scans', () => {
+    it.each<[string, (size: number) => string]>([
+      ['a long term with a final line break', longLine],
+      ['repeated terms with breaks and a final miss', (n) => `${fill('a\r\n', n)}!`],
+      ['a matching name separated by whitespace', (n) => `en${breaksThroughout(n)}dash`],
+      ['medial hyphens and a final miss', (n) => `${fill('A-', n)}\nX`],
+    ])('stay linear over %s', (_label, build) => {
+      for (const fn of [tables.findByName, tables.suggestsName]) {
+        const measure = (size: number) => {
+          const input = build(size);
+          return leastPerCall(() => {
+            try {
+              fn(input);
+            } catch (error) {
+              expect(error).toMatchObject({ data: { reason: 'no_match' } });
+            }
+          }, 1);
+        };
+        const base = Math.max(1, measure(BASE));
+        for (const scale of [4, 16, 64])
+          expect(measure(BASE * scale)).toBeLessThan(4 * scale * base);
+      }
+    });
+  });
+
   const parsing = (query: (size: number) => string, by: LookupMode) => (size: number) => {
     const text = query(size);
     return () => {
@@ -1189,7 +1225,7 @@ describe('linear time over caller text', () => {
 
   const inspecting = (text: (size: number) => string) => (size: number) => {
     const codePoints = parseQuery(text(size), 'text').codePoints;
-    return () => getUnicodeService().inspect(codePoints, 0, 32);
+    return () => unicode.inspect(codePoints, 0, 32);
   };
 
   it.each<[string, (size: number) => string]>([
