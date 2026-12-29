@@ -1,9 +1,11 @@
 reference-data-mcp-server
 Copyright 2026 Casey Hand @cyanheads
 
-This product includes data from the Unicode Character Database, version
-18.0.0: in generated form under src/data/unicode/ (compiled to
-dist/data/unicode/), and as a test fixture under tests/fixtures/unicode/.
+This product includes data from the Unicode Character Database and
+Unicode Security Mechanisms (UTS #39), version 18.0.0, in generated
+form under src/data/unicode/ (compiled to dist/data/unicode/) and as
+a test fixture under tests/fixtures/unicode/. The generated timezone
+rules also include compatibility zones from Unicode ICU 78.1 icuzones.
 That data is licensed under the Unicode License V3, reproduced below.
 
 ------------------------------------------------------------------------
@@ -53,13 +55,52 @@ authorization of the copyright holder.
 GEONAMES DATA — CC BY 4.0 ATTRIBUTION
 
 This product includes geographic data derived from GeoNames
-(cities15000.zip, https://www.geonames.org/) in generated form under
+(https://www.geonames.org/). City data from cities15000.zip appears under
 src/data/geonames-cities.ts (compiled to dist/data/geonames-cities.js).
 Modifications: filtered to cities with population >= 100,000, excluding
 two-letter keys that collide with ISO 3166-1 alpha-2 country codes, plus
 verified English exonyms from GeoNames alternatenames, encoded as compact
 lookup tables.
 
+Country codes, areas and neighboring countries derive from countryInfo.txt.
+The country data excludes retired codes, treats placeholder zero codes
+and areas as missing, and includes borders between mainland China and
+Hong Kong and Macao in both directions.
+
 GeoNames data is licensed under the Creative Commons Attribution 4.0
 International License (CC BY 4.0):
 https://creativecommons.org/licenses/by/4.0/
+
+------------------------------------------------------------------------
+
+OTHER DATA SOURCES
+
+IANA Time Zone Database 2026f (https://www.iana.org/time-zones), in
+src/data/timezone-rules.ts. Its LICENSE file places the data in the
+public domain.
+
+IANA media type and HTTP status code registries
+(https://www.iana.org/assignments/media-types/ and
+https://www.iana.org/assignments/http-status-codes/), in
+src/data/media-types.ts and src/data/http-status-codes.ts. IANA and the
+IETF apply the CC0 1.0 dedication to rights they hold in the registries:
+https://www.iana.org/help/licensing-terms
+
+NIST CODATA 2022 recommended values
+(https://physics.nist.gov/cuu/Constants/), in src/data/codata-2022.ts.
+Published as NIST Standard Reference Database 121. NIST's statement on
+Standard Reference Data:
+https://www.nist.gov/open/copyright-fair-use-and-licensing-statements-srd-data-software-and-technical-series-publications
+
+CIAAW standard and abridged atomic weights 2024
+(https://ciaaw.org/atomic-weights.htm), in src/data/periodic-table.ts.
+© CIAAW, 2007-2024.
+
+PubChem Periodic Table (https://pubchem.ncbi.nlm.nih.gov/periodic-table/),
+in src/data/periodic-table.ts. PubChem is a service of the National Center
+for Biotechnology Information. NCBI policies:
+https://www.ncbi.nlm.nih.gov/home/about/policies/
+
+United Nations Statistics Division, Standard country or area codes for
+statistical use, M49 (https://unstats.un.org/unsd/methodology/m49/), in
+src/data/countries.ts. © United Nations.

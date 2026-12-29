@@ -1,6 +1,6 @@
 # reference-data-mcp-server - Directory Structure
 
-Generated on: 2026-12-21 01:27:15
+Generated on: 2026-12-29 16:52:52
 
 ```text
 reference-data-mcp-server/
@@ -132,15 +132,19 @@ reference-data-mcp-server/
 │   ├── check-skills-sync.ts
 │   ├── clean-mcpb.ts
 │   ├── clean.ts
+│   ├── data-generation.ts
 │   ├── devcheck.ts
+│   ├── generate-constants.ts
+│   ├── generate-countries.ts
+│   ├── generate-mime.ts
 │   ├── generate-periodic-table.ts
 │   ├── generate-timezone-cities.ts
+│   ├── generate-timezone-rules.ts
 │   ├── generate-unicode-data.ts
 │   ├── install-otel.ts
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -149,13 +153,18 @@ reference-data-mcp-server/
 ├── src/
 │   ├── data/
 │   │   ├── unicode/
+│   │   │   ├── confusables.ts
 │   │   │   ├── names.ts
 │   │   │   ├── normalization.ts
 │   │   │   └── properties.ts
+│   │   ├── codata-2022.ts
+│   │   ├── countries.ts
 │   │   ├── geonames-cities.ts
 │   │   ├── http-status-codes.ts
+│   │   ├── media-types.ts
 │   │   ├── periodic-table.ts
-│   │   └── physical-constants.ts
+│   │   ├── physical-constants.ts
+│   │   └── timezone-rules.ts
 │   ├── mcp-server/
 │   │   ├── prompts/
 │   │   │   └── definitions/
@@ -181,9 +190,11 @@ reference-data-mcp-server/
 │   │   ├── constants/
 │   │   │   └── constants-service.ts
 │   │   ├── elements/
+│   │   │   ├── element-schema.ts
 │   │   │   ├── elements-service.ts
 │   │   │   └── types.ts
 │   │   ├── geo/
+│   │   │   ├── country-schema.ts
 │   │   │   ├── geo-service.ts
 │   │   │   └── types.ts
 │   │   ├── http-status/
@@ -192,15 +203,20 @@ reference-data-mcp-server/
 │   │   │   └── mime-service.ts
 │   │   ├── timezone/
 │   │   │   ├── timezone-resolver.ts
+│   │   │   ├── timezone-rules.ts
+│   │   │   ├── timezone-schema.ts
 │   │   │   ├── timezone-service.ts
 │   │   │   └── types.ts
 │   │   ├── unicode/
 │   │   │   ├── display-escape.ts
 │   │   │   ├── grapheme-clusters.ts
+│   │   │   ├── name-search.ts
+│   │   │   ├── safe-normalize.ts
 │   │   │   ├── types.ts
 │   │   │   ├── unicode-service.ts
 │   │   │   └── unicode-tables.ts
 │   │   ├── units/
+│   │   │   ├── unit-catalog.ts
 │   │   │   └── units-service.ts
 │   │   └── package-version.ts
 │   ├── types/
@@ -224,6 +240,7 @@ reference-data-mcp-server/
 │   │   ├── unicode/
 │   │   │   ├── display-escape.test.ts
 │   │   │   ├── grapheme-clusters.test.ts
+│   │   │   ├── safe-normalize.test.ts
 │   │   │   ├── unicode-service.test.ts
 │   │   │   └── unicode-tables.test.ts
 │   │   └── package-version.test.ts

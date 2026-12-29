@@ -70,14 +70,13 @@ await createApp({
   prompts: [],
   skills: 'skills',
   instructions:
-    'Pure in-memory reference data server. No external API calls, no auth required. Use ref_geo_lookup/search for country data, ref_timezone_lookup/convert for timezone operations, ref_element_lookup/search for periodic table, ref_constant_lookup for CODATA 2022 physical constants, ref_unit_convert for unit conversion, ref_http_status for HTTP status codes, ref_mime_type for MIME type and file extension lookups, and ref_unicode_lookup to identify the characters in a string (invisible, bidi-control, and combining ones included) or to look up a code point by U+XXXX or decimal.',
+    'In-memory reference data. No external API calls or authentication required. Use ref_geo_lookup for one country and ref_geo_search for filtered lists. Resolve a city or country with ref_timezone_lookup before converting a local time to one or more zones with ref_timezone_convert. Use ref_element_lookup and ref_element_search for the periodic table, ref_constant_lookup for CODATA 2022 physical constants, ref_unit_convert for unit conversion, ref_http_status for HTTP status codes, and ref_mime_type for MIME types and file extensions. Use ref_unicode_lookup for character names, U+XXXX or decimal code points, or to inspect text for invisible characters, bidi controls, combining marks and ASCII lookalikes.',
   // Public hosted-catalog server — serve full inventory without auth gate.
   // landing.requireAuth defaults to true when MCP_AUTH_MODE is jwt/oauth (0.9.13).
   landing: { requireAuth: false },
   usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
 
   setup() {
-    // Initialize order matters: timezone service must init before geo (geo uses it for country→tz mapping)
     initTimezoneService();
     initGeoService();
     initElementsService();

@@ -2,9 +2,9 @@
 
 **Server:** reference-data-mcp-server
 **Version:** 0.5.1
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
-**Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.29`
+**Engines:** Bun ≥1.5.0, Node ≥24.0.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.6.0
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -53,10 +53,10 @@ import { getGeoService } from '@/services/geo/geo-service.js';
 
 export const refGeoLookup = tool('ref_geo_lookup', {
   title: 'Country Lookup',
-  description: 'Look up a country by name, ISO alpha-2 code, or ISO alpha-3 code.',
+  description: 'Look up a country by name, ISO alpha-2, alpha-3 or three-digit numeric code.',
   annotations: { readOnlyHint: true, openWorldHint: false },
   input: z.object({
-    query: z.string().describe('Country name, alpha-2 code, or alpha-3 code.'),
+    query: z.string().describe('Country name, alpha-2, alpha-3 or three-digit numeric code.'),
     by: z.enum(['auto', 'name', 'alpha2', 'alpha3']).default('auto').describe('Lookup strategy.'),
   }),
   output: z.object({
@@ -214,37 +214,47 @@ See framework CLAUDE.md and the `api-errors` skill for the full auto-classificat
 src/
   index.ts                              # createApp() entry point — registers tools/resources, inits services
   data/
-    geonames-cities.ts                  # Generated GeoNames city-to-timezone fallback (6,242 cities + 13 verified exonyms) — `bun run generate:timezone-cities`
-    http-status-codes.ts                # IANA HTTP status code registry data (63 codes)
-    periodic-table.ts                   # Generated PubChem Periodic Table (2026) element dataset (118 elements) — `bun run generate:elements`
-    physical-constants.ts               # CODATA 2022 physical constants dataset (32 constants)
-    unicode/                            # Generated Unicode Character Database 18.0.0 modules (names, properties, normalization) — `bun run generate:unicode`
+    codata-2022.ts                      # 355 NIST quantities — `bun run generate:constants`
+    countries.ts                        # GeoNames and UN M49 data — `bun run generate:countries`
+    geonames-cities.ts                  # GeoNames city fallback (6,242 cities + 16 verified exonyms) — `bun run generate:timezone-cities`
+    http-status-codes.ts                # IANA HTTP status code registry data (64 codes)
+    media-types.ts                      # IANA deprecations and replacements — `bun run generate:media-types`
+    periodic-table.ts                   # PubChem and CIAAW data for 118 elements — `bun run generate:elements`
+    physical-constants.ts               # Curated symbols, aliases, descriptions and precision for 32 CODATA entries
+    timezone-rules.ts                   # IANA tzdata 2026f with legacy ICU identifiers — `bun run generate:timezone-rules`
+    unicode/                            # UCD 18.0.0 and UTS #39 ASCII prototypes — `bun run generate:unicode`
   services/
     package-version.ts                  # Portable npm dependency version reader for dataset_version reporting
     constants/
       constants-service.ts              # Physical constants lookup (CODATA 2022)
     elements/
+      element-schema.ts                 # Shared element fields
       elements-service.ts               # Periodic table lookup and search
       types.ts
     geo/
-      geo-service.ts                    # Country lookup and search (countries-list + countries-list/currencies)
+      country-schema.ts                 # Shared country fields
+      geo-service.ts                    # Country records, names, numeric codes and filtered search
       types.ts
     http-status/
       http-status-service.ts            # HTTP status code lookup
     mime/
-      mime-service.ts                   # MIME type lookup (mime-db + mimeScore ranking)
+      mime-service.ts                   # MIME type lookup (mime-db, IANA registrations and mimeScore ranking)
     timezone/
       timezone-resolver.ts              # Exact IANA IDs and complete city or location names (@vvo/tzdb + GeoNames)
-      timezone-service.ts               # IANA timezone lookup and conversion (Intl + @vvo/tzdb + GeoNames)
+      timezone-rules.ts                 # Country mapping, UTC offsets and adjacent clock changes
+      timezone-schema.ts                # Shared timezone record schema
+      timezone-service.ts               # Zone lookup and local time conversion
       types.ts
     unicode/
+      name-search.ts                    # Unicode loose name matching and stored-name search
       unicode-service.ts                # Code point inspection: parsing, paging, summary
       unicode-tables.ts                 # Decodes the generated data modules into lookup tables
       grapheme-clusters.ts              # UAX #29 grapheme cluster segmentation
       display-escape.ts                 # Display-safe characters and \u{XXXX} escapes
       types.ts
     units/
-      units-service.ts                  # Unit conversion (convert-units + 12 aliases + 16 custom units + full-name lookup)
+      unit-catalog.ts                   # Supported spellings and exact factors across 27 measures
+      units-service.ts                  # Unit conversion, custom measures, aliases and full names
   mcp-server/
     tools/definitions/
       [tool-name].tool.ts               # Tool definitions (11 tools)
@@ -351,9 +361,13 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run changelog:build` | Regenerate `CHANGELOG.md` from `changelog/*.md` |
 | `bun run changelog:check` | Verify `CHANGELOG.md` is in sync (used by devcheck) |
 | `bun run bundle` | Build, pack, and clean a `.mcpb` for one-click Claude Desktop install |
-| `bun run generate:elements` | Regenerate `src/data/periodic-table.ts` from PubChem Periodic Table JSON and committed editorial metadata; downloads source into `.cache/pubchem-periodic-table.json` when missing |
-| `bun run generate:timezone-cities` | Regenerate `src/data/geonames-cities.ts` from GeoNames `cities15000.zip` at population ≥ 100,000 with verified English exonyms; downloads archive into `.cache/geonames/cities15000.zip` when missing |
-| `bun run generate:unicode` | Regenerate `src/data/unicode/` and the grapheme-break test fixture from the Unicode Character Database version set in `scripts/generate-unicode-data.ts`; downloads sources into `.cache/` when missing and verifies the decoders against them |
+| `bun run generate:constants` | Import NIST CODATA 2022 from `allascii.txt`. Cache at `.cache/codata-2022.txt`. |
+| `bun run generate:countries` | Combine GeoNames countryInfo.txt and the UN M49 table into `src/data/countries.ts`. |
+| `bun run generate:elements` | Regenerate the periodic table from PubChem, CIAAW and committed editorial metadata. |
+| `bun run generate:media-types` | Import IANA status and replacements from the per-tree CSVs. Remove `.cache/iana-media-types.json` to fetch a fresh snapshot. |
+| `bun run generate:timezone-cities` | Generate the city fallback from GeoNames `cities15000.zip` (population ≥ 100,000) and verified English exonyms. |
+| `bun run generate:timezone-rules` | Compile the pinned IANA release and ICU compatibility rules using `tar`, `awk` and `zic`. |
+| `bun run generate:unicode` | Regenerate `src/data/unicode/` and the grapheme-break fixture from the pinned UCD and UTS #39 files, then verify the decoders. |
 
 **CI is one file.** `.github/workflows/codeql.yml` (scaffolded) is the only GitHub Actions workflow: CodeQL is GitHub-owned end to end, and the file runs only while the repo's CodeQL *default setup* is turned off. Verification — `devcheck`, tests, the release gates — runs locally; don't add a workflow that re-runs it.
 

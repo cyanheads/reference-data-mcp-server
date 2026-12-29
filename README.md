@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.5.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/reference-data-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/reference-data-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/reference-data-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.5.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/reference-data-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/reference-data-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/reference-data-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.5.0-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -35,17 +35,17 @@ Countries, timezones, periodic table elements, physical constants, units, HTTP s
 
 | Tool | Description |
 |:---|:---|
-| `ref_geo_lookup` | Look up a country by name, ISO alpha-2, or alpha-3 code. |
-| `ref_geo_search` | Search and filter countries by region, subregion, language, or currency. |
-| `ref_timezone_lookup` | Get timezone info by IANA ID, country code, or city name. |
-| `ref_timezone_convert` | Convert a local datetime from one timezone to another. |
+| `ref_geo_lookup` | Look up a country by name, ISO alpha-2, alpha-3 or three-digit numeric code. |
+| `ref_geo_search` | Filter countries by keyword, region, subregion, language or currency and return summaries or full records. |
+| `ref_timezone_lookup` | Get offsets, daylight saving status and adjacent clock changes by IANA ID, country code or city. |
+| `ref_timezone_convert` | Convert a local datetime to one or more timezones. |
 | `ref_element_lookup` | Look up a periodic table element by name, symbol, or atomic number. |
 | `ref_element_search` | Filter periodic table elements by category, group, period, or property range. |
 | `ref_constant_lookup` | Look up a CODATA 2022 physical constant by name, symbol, or alias. |
 | `ref_unit_convert` | Convert a numeric value between compatible units of measure. |
-| `ref_http_status` | Look up an HTTP status code by number or keyword. |
-| `ref_mime_type` | Look up a MIME type by type string or file extension. |
-| `ref_unicode_lookup` | Identify every code point in a string, or look up code points by U+XXXX or decimal number. |
+| `ref_http_status` | Look up an HTTP status code by number, status line or keyword. |
+| `ref_mime_type` | Resolve a media type or extension and check for an IANA replacement. |
+| `ref_unicode_lookup` | Inspect text or find Unicode characters by name, alias or code point. |
 
 ### Resources
 
@@ -68,15 +68,17 @@ The [reference-data guide](./skills/reference-data-guide/SKILL.md) is included i
 
 ### `ref_geo_lookup` <sub>tool</sub>
 
-- Lookup modes: `auto` (alpha2 → alpha3 → name/alias/fuzzy), `name`, `alpha2`, `alpha3`; numeric ISO codes are not supported
-- Trims input, folds diacritics, strips leading `"The "`, and resolves 20 common English aliases (e.g., `"UK"`, `"USA"`, `"UAE"`, `"Turkey"`, `"Holland"`); single-match fuzzy hits add an enrichment notice naming the canonical result, while multi-match fuzzy queries (e.g., `"Korea"`, `"Congo"`) return `ambiguous_match` with candidate codes
-- Returns capital, region/subregion, languages, currencies (160 ISO 4217 currency names and symbols from `countries-list/currencies`), calling codes, TLD (`null` for 7 undelegated territories: `BL`, `BQ`, `EH`, `MF`, `TA`, `UM`, `XK`), flag emoji, IANA timezone IDs, and `dataset_version`
+- `auto` recognizes ISO alpha-2, alpha-3 and three-digit numeric strings (`"031"` for Azerbaijan), then tries a name. The explicit modes are `name`, `alpha2` and `alpha3`.
+- Names ignore surrounding whitespace, accents and common punctuation. Exact aliases include common forms such as `UK`, `USA`, `UAE`, `Turkey` and `Holland`, and official UN names. A single fuzzy hit includes a notice. Ambiguous names such as `Korea` and `Congo` return `ambiguous_match` with candidate codes.
+- Records include capital, M49 region and subregion, languages, calling codes, flag, IANA zones and `dataset_version`. The TLD is null for BL, BQ, EH, MF, TA, UM and XK. The 160 currencies include letter and numeric codes, name, symbol when known, and `minor_units` (decimal places).
+- Country `numeric_code` preserves leading zeros. `area_km2` can be fractional. Missing codes and areas are null. An empty `borders` array means the source lists no neighbors, while null means the country has no source row.
 
 ---
 
 ### `ref_geo_search` <sub>tool</sub>
 
-- At least one filter required (`no_filters` error otherwise): `keyword` (name, native name, capital, subregion), `region` (also accepts `"America"`, `"The Americas"` and `"Antarctica"`), `subregion` (23 UN M49 subregions covering all 252 countries, e.g., `"South-Eastern Asia"`; aliases `"Southeast Asia"`, `"Southeastern Asia"`, `"North America"`, `"Antarctica"`), `language` (ISO 639-1 code or name), or `currency` (known ISO 4217 code first, then whole-word currency name)
+- At least one filter required (`no_filters` error otherwise): `keyword` (name, native name, capital, subregion or an exact alias), `region` (also accepts `"America"`, `"The Americas"` and `"Antarctica"`), `subregion` (23 UN M49 subregions covering all 252 countries, e.g., `"South-Eastern Asia"`; aliases `"Southeast Asia"`, `"Southeastern Asia"`, `"North America"`, `"Antarctica"`), `language` (ISO 639-1 code or name), or `currency` (known ISO 4217 code first, then whole-word currency name)
+- Choose `detail: "full"` to get complete country records with the matched `currency_code` on each row. The default `summary` uses the same ordering and pagination.
 - Currency searches also match whole words in `British Pound Sterling`, `United States Dollar`, `UAE Dirham` and `Yuan Renminbi`. For example, `sterling` finds the same countries as `GBP`.
 - Results ordered by ISO alpha-2 code; supports `offset` + `nextOffset` paging with `limit` default 20 (`limit > 100` clamped to 100 with a notice), `truncated`, `totalMatches`, and `dataset_version`
 - Empty result sets return a notice echoing applied filters and listing valid regions or subregions when unrecognized
@@ -86,104 +88,117 @@ The [reference-data guide](./skills/reference-data-guide/SKILL.md) is included i
 ### `ref_timezone_lookup` <sub>tool</sub>
 
 - Lookup modes: `auto` (two-letter country code → IANA ID, city, and location name), `iana` (skips the country-code step), `country` (ISO alpha-2 code only); country codes and shared city names return every matching zone
-- Matches whole city or IANA location names against `@vvo/tzdb` plus a bundled GeoNames fallback dataset (6,242 cities at population ≥ 100,000 and 13 verified English exonyms across 262 IANA zones and 171 countries); exact spelling takes precedence over accent-folded matches
+- Matches whole city or IANA location names against `@vvo/tzdb` plus a bundled GeoNames fallback dataset (6,242 cities at population ≥ 100,000 and 16 verified English exonyms across 262 IANA zones and 171 countries); exact spelling takes precedence over accent-folded matches
 - The GeoNames fallback skips English country names. For Armenia, look up `{"query":"AM","by":"country"}` and pass `Asia/Yerevan` to conversion. For the Colombian city of Armenia, use `America/Bogota`.
-- Country mode uses the mappings in `@vvo/tzdb`. If a known code has no mapping, supply the location’s exact IANA ID.
-- Optional `at` (strict ISO 8601 date or datetime; offset-free values evaluated as UTC) evaluates DST state at that instant (`invalid_at` on malformed or out-of-range inputs); returns offsets, DST status/abbreviations, major cities, country codes, `evaluated_at`, and `dataset_version`
+- Country codes ignore surrounding whitespace. Country mode uses the 418 entries in IANA `zone.tab`. If a known code has no mapping, supply the location’s exact IANA ID.
+- `at` takes a strict ISO 8601 date or datetime. Offset-free values mean UTC. Invalid or out-of-range inputs return `invalid_at`. Results include offsets, DST status and abbreviations, major cities, country codes, `evaluated_at` and `dataset_version`.
+- `previous_transition` and `next_transition` give the nearest offset changes at or before and strictly after that instant. Each includes the UTC instant, local times on either side, both offsets and the resulting DST status. A missing change is `null`. The server bundles IANA tzdata 2026f so the clock rules are the same on Bun and Node.
+- Both timezone tools accept spaces in place of underscores in IANA IDs. For abbreviations such as `PST`, use an explicit zone from the year-specific suggestions. IANA links such as `EST` and `CET` remain valid IDs.
 
 ---
 
 ### `ref_timezone_convert` <sub>tool</sub>
 
-- `datetime` is a local ISO 8601 string without offset (`YYYY-MM-DDTHH:MM:SS`); `from_tz`/`to_tz` accept full IANA IDs or unambiguous city names; `inputAliases` accept `time`/`local_time`, `source_tz`/`source_timezone`/`from_timezone`, and `target_tz`/`target_timezone`/`to_timezone`
+- `datetime` is a local ISO 8601 string without offset (`YYYY-MM-DDTHH:MM:SS`); `from_tz`/`to_tz` accept full IANA IDs, unambiguous city names or signed offsets (`±HH`, `±HHMM`, `±HH:MM`); `inputAliases` accept `time`/`local_time`, `source_tz`/`source_timezone`/`from_timezone`, and `target_tz`/`target_timezone`/`to_timezone`
 - Fall-back repeated hours default to `occurrence: "earlier"` in all zones and emit an enrichment `notice` naming both offsets and UTC instants; pass `occurrence: "later"` to select the second occurrence
 - Out-of-range calendar dates and spring-forward DST gaps return `invalid_datetime`; ambiguous city names return `invalid_timezone` with `candidates`, `candidate_details`, and country-labeled `(CC)` recovery hints; returns source/target datetimes and offsets, `utc_equivalent`, and `dataset_version`
+- Add `more_to_tz` for up to 100 extra destinations. `more_targets` keeps successful conversions in input order. Check `unresolved` for invalid, ambiguous and over-limit entries. Each includes its zero-based index in `more_to_tz`. The primary `to_tz` remains required.
 
 ---
 
 ### `ref_element_lookup` <sub>tool</sub>
 
 - Lookup modes: `auto` (atomic number → symbol → name), `name`, `symbol`, `number`. Names and symbols ignore surrounding whitespace. Atomic numbers must contain only ASCII digits and fall within 1–118 (leading zeros allowed, e.g., `006` for Carbon).
-- Full property set: atomic mass (`atomic_mass_estimated` flag), electron configuration, group/period/block, category, Pauling electronegativity, density, melting/boiling points in kelvin (helium `melting_point_k` is 0.95 K under elevated pressure), phase at STP (predicted phases for Z=110–118), radioactivity, natural occurrence, discovery data, and `dataset_version`
-- Sourced from `PubChem Periodic Table (2026)` (generated via `bun run generate:elements`); PubChem-empty or experimentally inaccessible fields return `null`
+- Full property set: atomic mass (`atomic_mass_estimated` flag), electron configuration, oxidation states in source order, first ionization energy and electron affinity in eV, van der Waals radius in pm, group/period/block, category, Pauling electronegativity, density, melting/boiling points in kelvin (helium `melting_point_k` is 0.95 K under elevated pressure), phase at STP (predicted phases for Z=110–118), radioactivity, natural occurrence, discovery data, and `dataset_version`
+- `bun run generate:elements` uses [CIAAW standard atomic weights](https://ciaaw.org/atomic-weights.htm) and the abridged value for interval weights. The 34 elements without a standard weight retain the PubChem value and set `atomic_mass_estimated`. Missing properties are null.
 
 ---
 
 ### `ref_element_search` <sub>tool</sub>
 
-- At least one filter required (`no_filters` error otherwise): `category` (trimmed singular, plural, or partial match; `halogen`/`halogens` maps to group 17), `group` (1–18), `period` (1–7), `atomic_number_range`, or `atomic_mass_range`
-- Valid categories: alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide, actinide (plus `halogen`)
-- Returns summaries (atomic number, symbol, name, mass, category) plus `totalMatches` and a zero-result notice listing valid categories when filtered by category
+- Supply at least one filter. Use `group` (1–18), `period` (1–7), `category` or a property range. An empty range has no effect. No active filters returns `no_filters`.
+- Categories accept singulars, plurals and partial words starting at a word boundary. Categories include alkali metal, alkaline earth metal, transition metal, post-transition metal, metalloid, reactive nonmetal, noble gas, lanthanide and actinide. Named groups include halogens (group 17), metals, nonmetals and rare earths (Sc, Y and the lanthanides).
+- Set an inclusive `min`, `max` or both on `atomic_number_range`, `atomic_mass_range`, `melting_point_k_range`, `boiling_point_k_range`, `density_range` (g/cm³) or `electronegativity_range` (Pauling scale). For example, `{"category":"transition metal","melting_point_k_range":{"min":2800}}` finds Mo, Ta, W, Re and Os.
+- Summaries include atomic number, symbol, name, mass, category, melting and boiling points, density and electronegativity. An active range excludes missing values for that property and reports how many were missing. Results include `totalMatches` and category guidance on an empty category search.
 
 ---
 
 ### `ref_constant_lookup` <sub>tool</sub>
 
-- Exact and fuzzy alias matching against 32 NIST CODATA 2022 constants using official `allascii.txt` names and `codata_id` slugs (including corrected neutron mass and proton-electron mass ratio)
-- `match_strategy` discriminates `exact_symbol`, `exact_name`, or `fuzzy` (closest candidate — verify before reuse)
-- Returns value, SI unit expression, absolute/relative uncertainty (`exact` flag for defined constants), `codata_id`, `dataset_version`, and up to 3 related constants
+- Search all 355 [CODATA 2022 quantities](https://physics.nist.gov/cuu/Constants/Table/allascii.txt) by name or local `codata_id` slug. The 32 curated entries also accept symbols, aliases and matching pairs such as `Planck constant h`. Symbol case matters: `G` and `g` differ, and so do `m_p` (proton mass) and `m_P` (Planck mass). NIST abbreviations also match in full, so `electron magnetic moment` finds `electron mag. mom.`. Compatibility characters, typographic apostrophes and dashes are recognized.
+- Check `match_strategy` (`exact_symbol`, `exact_name` or `fuzzy`) before using the value. Results include the unit, absolute and relative uncertainties and `dataset_version`. A quantity can be `exact` even when the published digits stop at an ellipsis (`value_truncated`). Missing symbols and descriptions are null, including missing symbols in `related`.
+- Page related entries with `limit` (default 10) and `offset`. `total_matches` excludes the primary result. Use `nextOffset` to continue.
 
 ---
 
 ### `ref_unit_convert` <sub>tool</sub>
 
-Supports 24 measures (213 exact spellings: 185 `convert-units` units, 12 aliases, and 16 custom units). Abbreviations and aliases are case-sensitive. You can also use `from_unit` and `to_unit` as parameter names.
+The tool covers 27 measures. It ignores surrounding whitespace when matching units and echoes the original spelling. Symbols and aliases are case-sensitive. You can also use `from_unit` and `to_unit` as parameter names.
 
 | Measure | Unit spellings |
 | --- | --- |
-| Length | `mm`, `cm`, `m`, `km`, `in`, `ft`, `ft-us`, `yd`, `mi`, `nmi` |
-| Area | `mm2`, `cm2`, `m2`, `ha`, `km2`, `in2`, `yd2`, `ft2`, `ac`, `mi2` |
-| Mass | `mcg`, `mg`, `g`, `kg`, `mt`, `oz`, `lb`, `st`, `t` |
-| Density | `kg/m3`, `kg/m³`, `g/cm3`, `g/cm³`, `g/cc`, `g/mL`, `g/L`, `lb/ft3`, `lb/ft³`, `lb/in3`, `lb/in³` |
-| Volume | `mm3`, `cm3`, `ml`, `cl`, `dl`, `l`, `kl`, `m3`, `km3`, `krm`, `tsk`, `msk`, `kkp`, `glas`, `kanna`, `tsp`, `Tbs`, `in3`, `fl-oz`, `cup`, `pnt`, `qt`, `gal`, `gal-imp`, `ft3`, `yd3` |
-| Volume flow rate | `mm3/s`, `cm3/s`, `ml/s`, `cl/s`, `dl/s`, `l/s`, `l/min`, `l/h`, `kl/s`, `kl/min`, `kl/h`, `m3/s`, `m3/min`, `m3/h`, `km3/s`, `tsp/s`, `Tbs/s`, `in3/s`, `in3/min`, `in3/h`, `fl-oz/s`, `fl-oz/min`, `fl-oz/h`, `cup/s`, `pnt/s`, `pnt/min`, `pnt/h`, `qt/s`, `gal/s`, `gal/min`, `gal/h`, `ft3/s`, `ft3/min`, `ft3/h`, `yd3/s`, `yd3/min`, `yd3/h` |
+| Length | `mm`, `cm`, `m`, `km`, `in`, `yd`, `ft-us`, `ft`, `mi`, `nmi`, `um`, `µm`, `μm`, `angstrom`, `Å`, `au`, `ly`, `pc` |
+| Area | `mm2`, `mm²`, `cm2`, `cm²`, `m2`, `sq m`, `m²`, `ha`, `km2`, `km²`, `in2`, `in²`, `yd2`, `yd²`, `ft2`, `sq ft`, `ft²`, `ac`, `mi2`, `mi²` |
+| Mass | `mcg`, `µg`, `μg`, `ug`, `mg`, `g`, `kg`, `mt`, `oz`, `lb`, `lbs`, `t`, `st`, `ng`, `gr`, `ozt`, `ct`, `long-ton` |
+| Density | `kg/m3`, `kg/m³`, `g/cm3`, `g/cc`, `g/cm³`, `g/mL`, `g/L`, `lb/ft3`, `lb/ft³`, `lb/in3`, `lb/in³` |
+| Volume | `mm3`, `µL`, `μL`, `uL`, `mm³`, `cm3`, `cc`, `cm³`, `ml`, `mL`, `cl`, `dl`, `l`, `L`, `kl`, `m3`, `m³`, `km3`, `km³`, `krm`, `tsk`, `msk`, `kkp`, `glas`, `kanna`, `tsp`, `Tbs`, `tbsp`, `in3`, `in³`, `fl-oz`, `fl oz`, `cup`, `pnt`, `qt`, `gal`, `ft3`, `ft³`, `yd3`, `yd³`, `gal-imp` |
+| Volume flow rate | `mm3/s`, `mm3/sec`, `µL/s`, `µL/sec`, `μL/s`, `μL/sec`, `uL/s`, `uL/sec`, `mm³/s`, `mm³/sec`, `cm3/s`, `cm3/sec`, `cc/s`, `cc/sec`, `cm³/s`, `cm³/sec`, `ml/s`, `ml/sec`, `mL/s`, `mL/sec`, `cl/s`, `cl/sec`, `dl/s`, `dl/sec`, `l/s`, `l/sec`, `L/s`, `L/sec`, `l/min`, `L/min`, `l/h`, `l/hr`, `L/h`, `L/hr`, `kl/s`, `kl/sec`, `kl/min`, `kl/h`, `kl/hr`, `m3/s`, `m3/sec`, `m³/s`, `m³/sec`, `m3/min`, `m³/min`, `m3/h`, `m3/hr`, `m³/h`, `m³/hr`, `km3/s`, `km3/sec`, `km³/s`, `km³/sec`, `tsp/s`, `tsp/sec`, `Tbs/s`, `Tbs/sec`, `tbsp/s`, `tbsp/sec`, `in3/s`, `in3/sec`, `in³/s`, `in³/sec`, `in3/min`, `in³/min`, `in3/h`, `in3/hr`, `in³/h`, `in³/hr`, `fl-oz/s`, `fl-oz/sec`, `fl oz/s`, `fl oz/sec`, `fl-oz/min`, `fl oz/min`, `fl-oz/h`, `fl-oz/hr`, `fl oz/h`, `fl oz/hr`, `cup/s`, `cup/sec`, `pnt/s`, `pnt/sec`, `pnt/min`, `pnt/h`, `pnt/hr`, `qt/s`, `qt/sec`, `gal/s`, `gal/sec`, `gal/min`, `gal/h`, `gal/hr`, `ft3/s`, `ft3/sec`, `ft³/s`, `ft³/sec`, `ft3/min`, `ft³/min`, `ft3/h`, `ft3/hr`, `ft³/h`, `ft³/hr`, `yd3/s`, `yd3/sec`, `yd³/s`, `yd³/sec`, `yd3/min`, `yd³/min`, `yd3/h`, `yd3/hr`, `yd³/h`, `yd³/hr` |
 | Count | `ea`, `dz` |
-| Temperature | `C`, `F`, `K`, `R` |
-| Time | `ns`, `mu`, `ms`, `s`, `min`, `h`, `d`, `week`, `month`, `year` |
-| Speed | `m/s`, `km/h`, `kph`, `mph`, `m/h`, `mi/h`, `knot`, `ft/s` |
+| Temperature | `C`, `°C`, `K`, `F`, `°F`, `R` |
+| Time | `ns`, `mu`, `µs`, `μs`, `ms`, `s`, `sec`, `min`, `h`, `hr`, `d`, `week`, `month`, `year` |
+| Speed | `m/s`, `km/h`, `kph`, `m/h`, `mph`, `mi/h`, `knot`, `kn`, `kt`, `ft/s` |
 | Pace | `min/km`, `s/m`, `min/mi`, `s/ft` |
-| Pressure | `Pa`, `kPa`, `MPa`, `hPa`, `bar`, `torr`, `atm`, `mmHg`, `psi`, `ksi` |
+| Pressure | `Pa`, `kPa`, `MPa`, `hPa`, `bar`, `torr`, `psi`, `ksi`, `atm`, `mmHg`, `inHg`, `mbar`, `GPa` |
 | Current | `A`, `mA`, `kA` |
 | Voltage | `V`, `mV`, `kV` |
-| Energy | `J`, `kJ`, `mWh`, `Wh`, `kWh`, `MWh`, `GWh`, `cal`, `kcal`, `BTU`, `eV` |
+| Energy | `Wh`, `mWh`, `kWh`, `MWh`, `GWh`, `J`, `kJ`, `cal`, `kcal`, `BTU`, `eV`, `MJ`, `GJ`, `erg`, `therm` |
 | Power | `W`, `mW`, `kW`, `MW`, `GW`, `hp` |
-| Reactive power | `mVAR`, `VAR`, `kVAR`, `MVAR`, `GVAR` |
-| Apparent power | `mVA`, `VA`, `kVA`, `MVA`, `GVA` |
-| Reactive energy | `mVARh`, `VARh`, `kVARh`, `MVARh`, `GVARh` |
+| Reactive power | `VAR`, `mVAR`, `kVAR`, `MVAR`, `GVAR` |
+| Apparent power | `VA`, `mVA`, `kVA`, `MVA`, `GVA` |
+| Reactive energy | `VARh`, `mVARh`, `kVARh`, `MVARh`, `GVARh` |
 | Frequency | `mHz`, `Hz`, `kHz`, `MHz`, `GHz`, `THz`, `rpm`, `deg/s`, `rad/s` |
 | Illuminance | `lx`, `ft-cd` |
 | Digital storage | `b`, `Kb`, `Mb`, `Gb`, `Tb`, `B`, `KB`, `KiB`, `MB`, `MiB`, `GB`, `GiB`, `TB`, `TiB` |
-| Parts per | `ppm`, `ppb`, `ppt`, `ppq` |
-| Angle | `deg`, `rad`, `grad`, `arcmin`, `arcsec` |
+| Parts per | `ppm`, `ppb`, `ppt`, `ppq`, `%` |
+| Angle | `rad`, `deg`, `grad`, `arcmin`, `arcsec` |
+| Force | `N`, `kN`, `lbf`, `kgf`, `dyn` |
+| Torque | `N.m`, `N·m`, `lbf.ft`, `lbf·ft`, `lbf.in`, `lbf·in` |
+| Acceleration | `m/s2`, `m/s²`, `ft/s2`, `ft/s²`, `g_n` |
 
 - Case-insensitive full unit names (singular/plural and `-er`/`-re` variants, e.g., `"fahrenheit"`, `"liters"`, `"square meters"`, `"tonnes"`) resolve to canonical abbreviations with an enrichment notice; `from_unit` and `to_unit` echo the spelling the caller sent
 - One international nautical mile (`nmi`) is exactly 1852 m. Use `nautical mile` or `nautical miles` for the full name.
+- Write `nanometer` or `nanometre` in full. The ambiguous symbols `nm`, `NM` and `Nm` are unavailable. Use `N·m` for torque. Torque and energy are distinct measures.
+- `kn` means knot and `kN` means kilonewton. `g_n` is standard gravity (9.80665 m/s²). The US therm is 105480400 J. One inch of mercury uses 25.4 conventional millimeters of mercury.
 - Pass a non-null `density_g_per_cm3` from `ref_element_lookup` as `value` with `from: "g/cm³"`. For example, tin’s `7.287 g/cm³` converts to `7287 kg/m³`.
-- Conventions and custom units: `mt` = metric tonne (1000 kg), `t` = US short ton (907.18 kg), `st` = avoirdupois stone (14 lb); `krm`–`kanna` = Swedish metric culinary volumes; `tsp`–`gal` and `tsp/s`–`gal/h` = US customary liquid volumes/flow rates (`gal-imp` = imperial gallon, 4.54609 l); `mu` = microsecond, `month`/`year` = Julian (30.4375 d / 365.25 d); `kph` = `km/h`, `mph`/`mi/h` = `m/h`; digital `Kb`–`Tb`, `KB`–`TB`, and IEC `KiB`–`TiB` use binary powers of 1024 (`1 Kb = 1024 b`, `1 KB = 1024 B`); custom units `atm` (standard atmosphere, 101325 Pa), `mmHg` (conventional 0 °C, 133.322387415 Pa), `cal` (thermochemical, 4.184 J), `kcal` (4184 J), `BTU` (IT, 1055.05585262 J), `eV` (1.602176634e-19 J), `hp` (mechanical, 745.69987158227022 W)
+- Conventions and custom units: `mt` = metric tonne (1000 kg), `t` = US short ton (907.18474 kg), `st` = avoirdupois stone (14 lb at 0.45359237 kg per lb); `krm`–`kanna` = Swedish metric culinary volumes; `tsp`–`gal` and `tsp/s`–`gal/h` = US customary liquid volumes/flow rates at 3.785411784 l per gallon (`gal-imp` = imperial gallon, 4.54609 l); `mu` = microsecond, `month`/`year` = Julian (30.4375 d / 365.25 d); `kph` = `km/h`, `mph`/`mi/h` = `m/h`; digital `Kb`–`Tb`, `KB`–`TB`, and IEC `KiB`–`TiB` use binary powers of 1024 (`1 Kb = 1024 b`, `1 KB = 1024 B`); custom units `atm` (standard atmosphere, 101325 Pa), `mmHg` (conventional 0 °C, 133.322387415 Pa), `cal` (thermochemical, 4.184 J), `kcal` (4184 J), `BTU` (IT, 1055.05585262 J), `eV` (1.602176634e-19 J), `hp` (mechanical, 745.69987158227022 W)
 - Typed errors: `incompatible_units`, `unknown_unit`, `below_absolute_zero` (with Kelvin equivalent), `result_out_of_range`
 
 ---
 
 ### `ref_http_status` <sub>tool</sub>
 
-- 63 IANA HTTP status codes (including reserved unused `306 (Unused)` and `418` with RFC 9110 §15.5.19 `(Unused)` note); numeric queries return an exact match, keyword queries return the closest match plus `alternatives`
-- Returns `reason_phrase`, `description`, `category` (1xx–5xx), `registry_status` (`assigned` or `unused`), `cacheable` (per RFC 9110 §15.1, and RFC 7725 §3 for `451`), defining `rfc`/`rfc_section`, and `dataset_version`
+- Search 64 IANA codes by number, pasted status line (`HTTP/1.1 404 Not Found`) or keyword. The code and phrase must agree. Exact phrases and former names rank first, followed by phrase, description and category matches. Ties use code order. Other matches appear in `alternatives`.
+- `registry_status` distinguishes `assigned`, `unused` (306 and 418), `temporary` (104) and `obsoleted` (510). The description includes the expiry for 104. Code 418 retains its historical teapot phrase and the RFC 9110 §15.5.19 unused designation.
+- Returns the reason phrase, description, category (1xx–5xx), default cacheability (RFC 9110 §15.1 and RFC 7725 §3 for 451), RFC or draft identifier, section when applicable and `dataset_version`.
 
 ---
 
 ### `ref_mime_type` <sub>tool</sub>
 
-- Accepts `"image/webp"`, `".webp"`, or `"webp"` interchangeably
-- Extension lookups rank candidates via the canonical `mimeScore` algorithm (RFC 6838 facet, source, top-level type, and length) and list remaining matches in `alternatives`
-- Returns `extensions`, `compressible` (for Content-Encoding decisions), `source` (`iana`/`apache`/`nginx`), and `dataset_version`
+- Accepts `"image/webp"`, `".webp"` or `"webp"`, ignoring surrounding whitespace and media type parameters.
+- Supplements `mime-db` with IANA file extensions including `.yaml`, `.mkv` and `.sarif.json`. Extension lookups rank candidates by `mimeScore` (RFC 6838 facet, source, top-level type and length) and list remaining matches in `alternatives`.
+- Returns `extensions`, `compressible`, `source`, `deprecated` and `replaced_by`. IANA names a replacement for some obsolete or deprecated types, such as `font/woff` for `application/font-woff`. Each alternative has its own deprecation flag. `dataset_version` includes the database version and IANA retrieval date.
 
 ---
 
 ### `ref_unicode_lookup` <sub>tool</sub>
 
 - `auto` parses code points when every token uses `U+` notation, otherwise inspects literal text; pass `by: "text"` for any untrusted text (`interpreted_as` reports the reading used); choose `code_point` (`U+XXXX`, `0xXXXX`, `\u{XXXX}`, or bare hex) or `decimal` for explicit lists
+- Use `by: "name"` for an exact Unicode name or formal alias such as `en dash` or `ZWSP`. Otherwise all terms must occur in the stored name, in any order. Derived names such as Hangul syllables and CJK ideographs require an exact name. Each match forms its own cluster.
 - Each code point returns its Unicode name (or code point label and aliases), general category, code point type, block, script, whitespace/default-ignorable/bidi-control/invisible flags, UTF-8/UTF-16 encodings, NFC/NFD/NFKC/NFKD forms, and grapheme cluster index
-- `summary` covers the whole input (up to 4,096 code points; `limit` default 32, capped at 128 with a notice, paged via `offset`/`next_offset`): counts, lengths, `well_formed`, `invisible_indices`, `bidi_control_indices`, and `nfkc_changed_indices`; non-display-safe characters have `char: null` and render as `\u{XXXX}` in text output; malformed or out-of-range tokens raise `invalid_code_point`
+- `summary` covers the whole input (queries up to 4,096 code points; `limit` default 32, capped at 128 with a notice, paged via `offset`/`next_offset`): counts, lengths, `well_formed`, `invisible_indices`, `bidi_control_indices`, and `nfkc_changed_indices`; non-display-safe characters have `char: null` and render as `\u{XXXX}` in text output; malformed or out-of-range tokens raise `invalid_code_point`
+- For long text, use `records: "flagged"` to page through the union of invisible, bidi-control and NFKC-changed positions. The summary and each record’s original index, UTF-16 offset and cluster index still refer to the full input.
+- `ascii_lookalike` gives the ASCII prototype for a non-ASCII character under UTS #39. A prototype can span multiple characters. `summary.ascii_lookalike_indices` and `summary.scripts` help assess mixed-script text. Visual similarity alone does not put a record on a flagged page.
 
 ---
 
@@ -204,7 +219,7 @@ Supports 24 measures (213 exact spellings: 185 `convert-units` units, 12 aliases
 ### `ref://timezones/{iana_id}` <sub>resource</sub>
 
 - Timezone record as `application/json` — same fields as `ref_timezone_lookup`, plus `evaluated_at` and `dataset_version`
-- Encode every slash as `%2F` (unencoded paths such as `ref://timezones/America/Argentina/Buenos_Aires` return `unencoded_slash` with the encoded URI to retry); runtime-supported IANA links such as `US/Eastern` work; unknown IDs return `invalid_timezone`
+- Encode every slash as `%2F` (unencoded paths such as `ref://timezones/America/Argentina/Buenos_Aires` return `unencoded_slash` with the encoded URI to retry); IANA links such as `US/Eastern` work; unknown IDs return `invalid_timezone`
 
 ---
 
@@ -216,7 +231,7 @@ Reference-data-specific:
 
 - Entirely in-memory — all datasets load at startup; no runtime network calls, no API keys, no rate limits
 - Works offline and in air-gapped environments
-- Eight specialized services: geo (`countries-list`), timezone (Node.js `Intl` + `@vvo/tzdb` + GeoNames cities), elements (`PubChem Periodic Table (2026)`, 118 elements), constants (CODATA 2022, 32 entries), units (`convert-units` + 16 custom units, 213 spellings across 24 measures), HTTP status (IANA registry, 63 codes), MIME types (`mime-db`, ~1,000 types), unicode (Unicode Character Database 18.0.0, bundled)
+- Eight services cover country data, timezones, elements, constants, units, HTTP status codes, MIME types and Unicode.
 
 Agent-friendly output:
 
@@ -318,7 +333,7 @@ MCP_TRANSPORT_TYPE=http MCP_HTTP_PORT=3010 bun run start:http
 
 ### Prerequisites
 
-- [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+).
+- [Bun v1.5.0](https://bun.sh/) or higher (or Node.js v24+).
 - No API keys required — this server is entirely self-contained.
 
 ### Installation
@@ -412,7 +427,7 @@ The Dockerfile defaults to HTTP transport, stateless session mode, and logs to `
 | Directory | Purpose |
 |:----------|:--------|
 | `src/index.ts` | `createApp()` entry point — registers tools/resources and inits services. |
-| `src/data/` | Static and generated datasets (periodic table, physical constants, HTTP status codes, GeoNames timezone cities, Unicode Character Database modules). |
+| `src/data/` | Country and timezone tables, elements, physical constants, HTTP and MIME registries, and Unicode data. |
 | `src/mcp-server/tools/` | Tool definitions (`*.tool.ts`). |
 | `src/mcp-server/resources/` | Resource definitions (`*.resource.ts`). |
 | `src/services/` | Domain service integrations (geo, timezone, elements, constants, units, http-status, mime, unicode). |
